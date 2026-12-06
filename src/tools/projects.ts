@@ -299,7 +299,7 @@ export function registerProjectTools(server: McpServer): void {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
                 const rows = await tmetricRequest<RelatedEntitiesRow[]>('GET', relatedEntitiesPath(accountId, [projectId]));
-                const related = rows.find(row => row.projectId === projectId)?.relatedEntities ?? {};
+                const related = (rows ?? []).find(row => row.projectId === projectId)?.relatedEntities ?? {};
                 const { lines, blocked } = describeRelated(related);
                 const summary = lines.length > 0 ? lines : ['No related data.'];
 

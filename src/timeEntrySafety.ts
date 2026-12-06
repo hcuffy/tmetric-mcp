@@ -44,9 +44,15 @@ export interface PreparedEntry {
     resolved: Resolved[];
 }
 
-async function resolveRef(kind: 'project' | 'task' | 'tag', accountId: number, ref: Ref, resolved: Resolved[], projectId?: number): Promise<number> {
+async function resolveRef(
+    kind: 'project' | 'task' | 'tag',
+    accountId: number,
+    ref: Ref,
+    resolved: Resolved[],
+    projectId?: number
+): Promise<{ id: number; projectId?: number }> {
     if (ref.id !== undefined) {
-        return ref.id;
+        return { id: ref.id };
     }
     if (!ref.name?.trim()) {
         throw new Error(`Each ${kind} needs an id or a name.`);
@@ -54,7 +60,7 @@ async function resolveRef(kind: 'project' | 'task' | 'tag', accountId: number, r
     const match = await resolveName(kind, accountId, ref.name, { projectId });
     resolved.push(match);
 
-    return match.id;
+    return { id: match.id, projectId: match.projectId };
 }
 
 /** Normalise timestamps and resolve project, task and tag names to IDs. */
@@ -72,15 +78,20 @@ export async function prepareEntry(accountId: number, input: TimeEntryInput): Pr
         throw new Error(`endTime ${body.endTime} must be after startTime ${body.startTime}.`);
     }
     if (input.project) {
-        body.project = { id: await resolveRef('project', accountId, input.project, resolved) };
+        body.project = { id: (await resolveRef('project', accountId, input.project, resolved)).id };
     }
     if (input.task) {
-        body.task = { id: await resolveRef('task', accountId, input.task, resolved, body.project?.id) };
+        const task = await resolveRef('task', accountId, input.task, resolved, body.project?.id);
+        body.task = { id: task.id };
+        // A task found by name brings its project, so the entry is not saved without one.
+        if (!body.project && task.projectId !== undefined) {
+            body.project = { id: task.projectId };
+        }
     }
     if (input.tags) {
         body.tags = [];
         for (const tag of input.tags) {
-            body.tags.push({ id: await resolveRef('tag', accountId, tag, resolved) });
+            body.tags.push({ id: (await resolveRef('tag', accountId, tag, resolved)).id });
         }
     }
     for (const key of ['note', 'isBillable', 'isInvoiced'] as const) {
@@ -136,15 +147,18 @@ function key(timestamp: string): string {
     return timestamp.slice(0, 19);
 }
 
-function overlaps(range: TimeRange, entry: TMetricTimeEntry): boolean {
+/**
+ * Whether an existing entry overlaps the range. A running range (end null) runs until now.
+ * A timer starting now affects only what is running at this instant.
+ */
+function overlaps(range: TimeRange, entry: TMetricTimeEntry, now: string): boolean {
     if (!entry.startTime) {
         return false;
     }
     const start = key(entry.startTime);
     const end = entry.endTime ? key(entry.endTime) : FOREVER;
-    const rangeEnd = range.end ?? FOREVER;
-    if (range.start === rangeEnd) {
-        // A timer starting now: anything running across this instant is affected.
+    const rangeEnd = range.end ?? now;
+    if (range.start >= rangeEnd) {
         return start <= range.start && range.start < end;
     }
 
@@ -161,7 +175,8 @@ export async function findOverlaps(
     if (ranges.length === 0) {
         return [];
     }
-    const today = ranges.some(range => range.end === null) ? (await nowInProfileTimeZone()).slice(0, 10) : '';
+    const now = ranges.some(range => range.end === null) ? await nowInProfileTimeZone() : '';
+    const today = now.slice(0, 10);
     const starts = ranges.map(range => range.start.slice(0, 10));
     const ends = ranges.map(range => (range.end ?? today).slice(0, 10));
     const params = new URLSearchParams();
@@ -175,8 +190,16 @@ export async function findOverlaps(
     params.set('endDate', ends.sort().at(-1) as string);
     const existing = await tmetricRequest<TMetricTimeEntry[] | undefined>('GET', `/accounts/${accountId}/timeentries?${params}`) ?? [];
 
+    // A timer left running for days started before the queried range. The latest entry is the running timer, if any.
+    if (userId === undefined || userId === 0) {
+        const latest = await tmetricRequest<TMetricTimeEntry | null | undefined>('GET', `/accounts/${accountId}/timeentries/latest`);
+        if (latest && latest.endTime === null && !existing.some(entry => entry.id === latest.id)) {
+            existing.push(latest);
+        }
+    }
+
     return ranges.map(function(range) {
-        return existing.filter(entry => entry.id !== excludeId && overlaps(range, entry)).map(summarize);
+        return existing.filter(entry => entry.id !== excludeId && overlaps(range, entry, now || FOREVER)).map(summarize);
     });
 }
 

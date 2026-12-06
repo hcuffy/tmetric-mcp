@@ -56,9 +56,16 @@ function sleep(ms: number): Promise<void> {
 function retryDelay(response: Response, attempt: number): number {
     const header = response.headers.get('Retry-After');
     const seconds = header !== null ? Number(header) : NaN;
-    const delay = Number.isFinite(seconds) ? seconds * 1000 : retryOptions.baseDelayMs * 2 ** attempt;
+    // Retry-After is either a number of seconds or an HTTP date.
+    const dateDelay = header !== null && !Number.isFinite(seconds) ? Date.parse(header) - Date.now() : NaN;
+    let delay = retryOptions.baseDelayMs * 2 ** attempt;
+    if (Number.isFinite(seconds)) {
+        delay = seconds * 1000;
+    } else if (Number.isFinite(dateDelay)) {
+        delay = dateDelay;
+    }
 
-    return Math.min(delay, retryOptions.maxDelayMs);
+    return Math.min(Math.max(delay, 0), retryOptions.maxDelayMs);
 }
 
 async function readApiMessage(response: Response): Promise<string> {
@@ -100,11 +107,12 @@ function describeError(method: string, path: string, status: number, apiMessage:
     }
 }
 
-export async function tmetricRequest<T>(
+/** Like tmetricRequest, but also returns the HTTP status, for endpoints where 206 means a truncated list. */
+export async function tmetricRequestWithStatus<T>(
     method: string,
     path: string,
     body?: unknown
-): Promise<T> {
+): Promise<{ status: number; data: T }> {
     const init: RequestInit = { method,
         headers: { Authorization:  `Bearer ${requireToken()}`,
             'Content-Type': 'application/json' },
@@ -134,10 +142,14 @@ export async function tmetricRequest<T>(
 
     const text = await response.text();
     if (response.status === 204 || text === '') {
-        return undefined as T;
+        return { status: response.status, data: undefined as T };
     }
 
-    return JSON.parse(text) as T;
+    return { status: response.status, data: JSON.parse(text) as T };
+}
+
+export async function tmetricRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return (await tmetricRequestWithStatus<T>(method, path, body)).data;
 }
 
 export interface CurrentUser {

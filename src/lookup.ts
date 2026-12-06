@@ -1,4 +1,4 @@
-import { tmetricRequest } from './client.js';
+import { tmetricRequestWithStatus } from './client.js';
 
 /**
  * Resolve projects, tasks and tags by name so a model can say "Website Redesign"
@@ -21,6 +21,8 @@ export interface Resolved {
     id: number;
     name: string;
     match: 'exact' | 'fuzzy';
+    /** For tasks: the project the task belongs to. */
+    projectId?: number;
 }
 
 function listPath(kind: LookupKind, accountId: number, projectId?: number): string {
@@ -35,30 +37,41 @@ function listPath(kind: LookupKind, accountId: number, projectId?: number): stri
     }
 }
 
-/** Shared in-flight or settled list requests, keyed by request path. */
-const cache = new Map<string, Promise<NamedItem[]>>();
+interface ItemList {
+    items: NamedItem[];
+    /** True when TMetric answered 206: only part of the list was returned (tasks stop at 500). */
+    partial: boolean;
+}
 
-/** Clear cached project, task and tag lists (useful for testing). */
+/** Lists older than this are fetched again, so renames and deletions in TMetric are picked up. */
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** Shared in-flight or settled list requests, keyed by request path. */
+const cache = new Map<string, { list: Promise<ItemList>; fetchedAt: number }>();
+
+/** Clear cached project, task and tag lists. Call after any write that adds, renames or removes one. */
 export function clearLookupCache(): void {
     cache.clear();
 }
 
-function load(path: string, refresh: boolean): Promise<NamedItem[]> {
+function load(path: string, refresh: boolean): Promise<ItemList> {
     const cached = cache.get(path);
-    if (cached && !refresh) {
-        return cached;
+    if (cached && !refresh && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+        return cached.list;
     }
-    const request = tmetricRequest<NamedItem[] | undefined>('GET', path).then(function(items) {
-        return (items ?? []).filter(item => typeof item.id === 'number' && typeof item.name === 'string');
+    const list = tmetricRequestWithStatus<NamedItem[] | undefined>('GET', path).then(function({ status, data }) {
+        const items = (data ?? []).filter(item => typeof item.id === 'number' && typeof item.name === 'string');
+
+        return { items, partial: status === 206 };
     });
-    cache.set(path, request);
-    request.catch(function() {
-        if (cache.get(path) === request) {
+    cache.set(path, { list, fetchedAt: Date.now() });
+    list.catch(function() {
+        if (cache.get(path)?.list === list) {
             cache.delete(path);
         }
     });
 
-    return request;
+    return list;
 }
 
 function normalize(text: string): string {
@@ -124,8 +137,9 @@ const ID_FIELD: Record<LookupKind, string> = { project: 'projectId', task: 'task
 export async function resolveName(kind: LookupKind, accountId: number, query: string, scope: { projectId?: number } = {}): Promise<Resolved> {
     let found = { match: 'exact' as 'exact' | 'fuzzy', items: [] as NamedItem[] };
     let all: NamedItem[] = [];
+    let partial = false;
     for (const refresh of [false, true]) {
-        all = await load(listPath(kind, accountId, scope.projectId), refresh);
+        ({ items: all, partial } = await load(listPath(kind, accountId, scope.projectId), refresh));
         const inScope = kind === 'task' && scope.projectId !== undefined ?
             all.filter(item => item.project?.id === scope.projectId) :
             all;
@@ -135,12 +149,23 @@ export async function resolveName(kind: LookupKind, accountId: number, query: st
         }
     }
 
+    if (partial && found.match === 'fuzzy') {
+        // A better or exact match may be among the items TMetric did not return.
+        throw new Error(
+            `TMetric returned only part of the ${kind} list, so "${query}" cannot be looked up reliably. Nothing was written. ` +
+            `${kind === 'task' ? 'Set the project as well, or pass the taskId.' : `Pass the ${ID_FIELD[kind]}.`}`
+        );
+    }
     if (found.items.length === 1) {
         const [item] = found.items;
-
-        return {
+        const resolved: Resolved = {
             kind, query, id: item.id as number, name: item.name, match: found.match
         };
+        if (kind === 'task' && typeof item.project?.id === 'number') {
+            resolved.projectId = item.project.id;
+        }
+
+        return resolved;
     }
     if (found.items.length > 1) {
         throw new Error(

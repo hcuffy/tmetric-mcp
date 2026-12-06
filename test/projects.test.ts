@@ -64,6 +64,16 @@ describe('tmetric_delete_project', function() {
 });
 
 describe('project tools', function() {
+    it('delete preview copes with an empty related-entities response', async function() {
+        mockApi([{ method: 'GET', path: `${acc}/projects/relatedEntities`, status: 204 }]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_delete_project', { accountId: ACCOUNT_ID, projectId: 9 });
+
+        expect(response.isError).toBe(false);
+        expect(response.json()).toMatchObject({ deleted: false, related: ['No related data.'] });
+    });
+
     it('list_projects sends filters', async function() {
         const calls = mockApi([{ method: 'GET', path: `${acc}/projects`, body: [] }]);
         const client = await connect();
@@ -104,6 +114,7 @@ describe('project tools', function() {
             { method: 'GET', path: `${acc}/timeentries/projects`, body: [{ id: 9, name: 'Site' }], once: true },
             { method: 'GET', path: `${acc}/timeentries/projects`, body: [{ id: 9, name: 'Site' }, { id: 10, name: 'Mobile' }] },
             { method: 'GET', path: `${acc}/timeentries`, body: [] },
+            { method: 'GET', path: `${acc}/timeentries/latest`, body: null },
             { method: 'POST', path: `${acc}/projects`, status: 201, body: { id: 10 } },
             { method: 'POST', path: `${acc}/timeentries`, status: 201, body: { id: 50 } }
         ]);

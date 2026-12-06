@@ -23,6 +23,7 @@ const running = {
     id: 6, startTime: '2026-01-05T11:00:00', endTime: null, project: { id: 9, name: 'Site' }, note: 'focus'
 };
 const noOverlaps: MockRoute = { method: 'GET', path: `${acc}/timeentries`, body: [] };
+const noTimer: MockRoute = { method: 'GET', path: `${acc}/timeentries/latest`, body: null };
 const utcProfile: MockRoute = { method: 'GET', path: '/user', body: { id: 1, timeZone: { id: 'UTC' } } };
 
 /** One happy-path case per tool. The error test reuses each case with a 404 response. */
@@ -57,7 +58,7 @@ const CASES: ToolCase[] = [
         path:         `${acc}/timeentries`,
         status:       201,
         response:     entry,
-        before:       [noOverlaps],
+        before:       [noOverlaps, noTimer],
         expectBody:   { startTime: entry.startTime, endTime: entry.endTime, note: 'work', project: { id: 9 } },
         expectResult: { created: entry, overwritten: [], resolved: [] }
     },
@@ -68,7 +69,7 @@ const CASES: ToolCase[] = [
         path:         `${acc}/timeentries`,
         status:       201,
         response:     entry,
-        before:       [noOverlaps],
+        before:       [noOverlaps, noTimer],
         expectBody:   { startTime: entry.startTime, endTime: entry.endTime, note: 'work' },
         expectResult: { created: [{ index: 0, created: entry, overwritten: [] }] }
     },
@@ -118,7 +119,7 @@ const CASES: ToolCase[] = [
         path:       `${acc}/timeentries`,
         status:     201,
         response:   running,
-        before:     [utcProfile, noOverlaps],
+        before:     [utcProfile, noOverlaps, noTimer],
         expectBody: {
             startTime: null, endTime: null, project: { id: 9 }, task: { id: 4 }, tags: [{ id: 2 }], note: 'focus', isBillable: true
         },

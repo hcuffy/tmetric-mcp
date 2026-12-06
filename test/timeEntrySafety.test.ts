@@ -14,6 +14,7 @@ const existing = [
     { id: 3, startTime: '2026-01-04T09:00:00', endTime: '2026-01-04T17:00:00' }
 ];
 const entriesRoute = (body: unknown[] = existing): MockRoute => ({ method: 'GET', path: `${acc}/timeentries`, body });
+const noTimer: MockRoute = { method: 'GET', path: `${acc}/timeentries/latest`, body: null };
 const created: MockRoute = { method: 'POST', path: `${acc}/timeentries`, status: 201, body: { id: 50 } };
 
 function create(entry: Record<string, unknown>, extra: Record<string, unknown> = {}) {
@@ -22,7 +23,7 @@ function create(entry: Record<string, unknown>, extra: Record<string, unknown> =
 
 describe('overlap safety on create', function() {
     it('dry run lists overlapping entries and writes nothing', async function() {
-        const calls = mockApi([entriesRoute(), created]);
+        const calls = mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entry',
@@ -38,7 +39,7 @@ describe('overlap safety on create', function() {
     });
 
     it('lists what was overwritten after writing', async function() {
-        const calls = mockApi([entriesRoute(), created]);
+        const calls = mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entry',
@@ -49,7 +50,7 @@ describe('overlap safety on create', function() {
     });
 
     it('does not count adjacent entries as overlapping', async function() {
-        mockApi([entriesRoute(), created]);
+        mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entry',
@@ -59,7 +60,7 @@ describe('overlap safety on create', function() {
     });
 
     it('queries from the day before the start, to catch a timer left running overnight', async function() {
-        const calls = mockApi([entriesRoute([]), created]);
+        const calls = mockApi([entriesRoute([]), noTimer, created]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', create({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-06T01:00:00' }));
@@ -69,7 +70,7 @@ describe('overlap safety on create', function() {
     });
 
     it('counts a running timer as overlapping', async function() {
-        mockApi([entriesRoute([{ id: 7, startTime: '2026-01-05T08:00:00', endTime: null }]), created]);
+        mockApi([entriesRoute([{ id: 7, startTime: '2026-01-05T08:00:00', endTime: null }]), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entry',
@@ -96,7 +97,7 @@ describe('overlap safety on timers and updates', function() {
         vi.stubEnv('TMETRIC_TIMEZONE', 'UTC');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-01-05T12:00:00Z'));
-        const calls = mockApi([entriesRoute([{ id: 7, startTime: '2026-01-05T08:00:00', endTime: null }]), created]);
+        const calls = mockApi([entriesRoute([{ id: 7, startTime: '2026-01-05T08:00:00', endTime: null }]), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_start_timer', { accountId: ACCOUNT_ID, note: 'next' });
@@ -107,7 +108,7 @@ describe('overlap safety on timers and updates', function() {
 
     it('start_timer dry run starts nothing', async function() {
         vi.stubEnv('TMETRIC_TIMEZONE', 'UTC');
-        const calls = mockApi([entriesRoute([]), created]);
+        const calls = mockApi([entriesRoute([]), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_start_timer', { accountId: ACCOUNT_ID, dryRun: true });
@@ -117,7 +118,7 @@ describe('overlap safety on timers and updates', function() {
     });
 
     it('update ignores the entry being updated', async function() {
-        mockApi([entriesRoute(), { method: 'PUT', path: `${acc}/timeentries/1`, body: { id: 1 } }]);
+        mockApi([entriesRoute(), noTimer, { method: 'PUT', path: `${acc}/timeentries/1`, body: { id: 1 } }]);
         const client = await connect();
 
         const entry = { startTime: '2026-01-05T09:30:00', endTime: '2026-01-05T10:45:00' };
@@ -160,7 +161,7 @@ describe('tmetric_create_time_entries', function() {
     ];
 
     it('dry run lists overlaps per entry and writes nothing', async function() {
-        const calls = mockApi([entriesRoute(), created]);
+        const calls = mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entries', { accountId: ACCOUNT_ID, entries: batch, dryRun: true });
@@ -171,7 +172,7 @@ describe('tmetric_create_time_entries', function() {
     });
 
     it('creates every entry and lists what each overwrote', async function() {
-        const calls = mockApi([entriesRoute(), created]);
+        const calls = mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entries', { accountId: ACCOUNT_ID, entries: batch });
@@ -181,7 +182,7 @@ describe('tmetric_create_time_entries', function() {
     });
 
     it('rejects a batch whose entries overlap each other', async function() {
-        const calls = mockApi([entriesRoute(), created]);
+        const calls = mockApi([entriesRoute(), noTimer, created]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entries', { accountId: ACCOUNT_ID,
@@ -205,7 +206,7 @@ describe('tmetric_create_time_entries', function() {
     });
 
     it('reports what was created when a later entry fails', async function() {
-        mockApi([entriesRoute([]), { ...created, once: true }, { method: 'POST', path: `${acc}/timeentries`, status: 400 }]);
+        mockApi([entriesRoute([]), noTimer, { ...created, once: true }, { method: 'POST', path: `${acc}/timeentries`, status: 400 }]);
         const client = await connect();
 
         const response = await callTool(client, 'tmetric_create_time_entries', { accountId: ACCOUNT_ID, entries: batch });
@@ -234,7 +235,7 @@ describe('name lookup', function() {
     const times = { startTime: '2026-01-05T12:00:00', endTime: '2026-01-05T13:00:00' };
 
     async function createWith(entry: Record<string, unknown>, extraRoutes: MockRoute[] = []) {
-        const calls = mockApi([projects, tasks, tags, entriesRoute([]), created, ...extraRoutes]);
+        const calls = mockApi([projects, tasks, tags, entriesRoute([]), noTimer, created, ...extraRoutes]);
         const client = await connect();
         const response = await callTool(client, 'tmetric_create_time_entry', create({ ...times, ...entry }));
 
@@ -281,7 +282,7 @@ describe('name lookup', function() {
     });
 
     it('caches lists for the session', async function() {
-        const calls = mockApi([projects, entriesRoute([]), created]);
+        const calls = mockApi([projects, entriesRoute([]), noTimer, created]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', create({ ...times, project: { name: 'Site' } }));
@@ -306,7 +307,7 @@ describe('name lookup', function() {
     });
 
     it('shares one list request between concurrent lookups', async function() {
-        const calls = mockApi([projects, entriesRoute([]), created]);
+        const calls = mockApi([projects, entriesRoute([]), noTimer, created]);
         const client = await connect();
         const args = create({ ...times, project: { name: 'Site' } }, { dryRun: true });
 
@@ -330,11 +331,117 @@ describe('name lookup', function() {
 
     it('start_timer accepts project and tag names', async function() {
         vi.stubEnv('TMETRIC_TIMEZONE', 'UTC');
-        const calls = mockApi([projects, tags, entriesRoute([]), created]);
+        const calls = mockApi([projects, tags, entriesRoute([]), noTimer, created]);
         const client = await connect();
 
         await callTool(client, 'tmetric_start_timer', { accountId: ACCOUNT_ID, projectName: 'Web App', tagNames: ['Development'] });
 
         expect(posts(calls)[0].body).toMatchObject({ project: { id: 10 }, tags: [{ id: 2 }] });
+    });
+});
+
+describe('review fixes', function() {
+    it('finds a timer left running for days via the latest entry', async function() {
+        const stale = { id: 70, startTime: '2026-01-02T17:00:00', endTime: null };
+        mockApi([entriesRoute([]), { method: 'GET', path: `${acc}/timeentries/latest`, body: stale }, created]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_create_time_entry',
+            create({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00' }, { dryRun: true }));
+
+        expect(response.json()).toMatchObject({ wouldOverwrite: [{ id: 70, running: true }] });
+    });
+
+    it('a timer starting now does not affect entries later today', async function() {
+        vi.stubEnv('TMETRIC_TIMEZONE', 'UTC');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-05T12:00:00Z'));
+        mockApi([entriesRoute([{ id: 80, startTime: '2026-01-05T14:00:00', endTime: '2026-01-05T15:00:00' }]), noTimer, created]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_start_timer', { accountId: ACCOUNT_ID, dryRun: true });
+
+        expect(response.json()).toMatchObject({ wouldAffect: [] });
+    });
+
+    it('a timer started in the past affects entries up to now, not after', async function() {
+        vi.stubEnv('TMETRIC_TIMEZONE', 'UTC');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-05T12:00:00Z'));
+        const entries = [
+            { id: 81, startTime: '2026-01-05T10:00:00', endTime: '2026-01-05T11:00:00' },
+            { id: 82, startTime: '2026-01-05T14:00:00', endTime: '2026-01-05T15:00:00' }
+        ];
+        mockApi([entriesRoute(entries), noTimer, created]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_start_timer', { accountId: ACCOUNT_ID, startTime: '2026-01-05T09:00:00', dryRun: true });
+
+        expect(response.json<{ wouldAffect: Array<{ id: number }> }>().wouldAffect.map(entry => entry.id)).toEqual([81]);
+    });
+
+    it('fills in the project of a task found by name', async function() {
+        const tasks: MockRoute = { method: 'GET', path: `${acc}/tasks`, body: [{ id: 40, name: 'Review', project: { id: 9, name: 'Site' } }] };
+        const calls = mockApi([tasks, entriesRoute([]), noTimer, created]);
+        const client = await connect();
+
+        const entry = { startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', task: { name: 'Review' } };
+
+        await callTool(client, 'tmetric_create_time_entry', create(entry));
+
+        expect(posts(calls)[0].body).toMatchObject({ task: { id: 40 }, project: { id: 9 } });
+    });
+
+    it('refuses a fuzzy task match from a truncated (206) task list', async function() {
+        const truncated: MockRoute = { method: 'GET', path: `${acc}/tasks`, status: 206, body: [{ id: 40, name: 'Deploy staging' }] };
+        const calls = mockApi([truncated, entriesRoute([]), noTimer, created]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_create_time_entry',
+            create({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', task: { name: 'Deploy' } }));
+
+        expect(response.isError).toBe(true);
+        expect(response.text).toContain('only part of the task list');
+        expect(posts(calls)).toHaveLength(0);
+    });
+
+    it('accepts an exact task match from a truncated task list', async function() {
+        const truncated: MockRoute = { method: 'GET', path: `${acc}/tasks`, status: 206, body: [{ id: 40, name: 'Deploy' }] };
+        const calls = mockApi([truncated, entriesRoute([]), noTimer, created]);
+        const client = await connect();
+
+        const entry = { startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', task: { name: 'deploy' } };
+
+        await callTool(client, 'tmetric_create_time_entry', create(entry));
+
+        expect(posts(calls)[0].body).toMatchObject({ task: { id: 40 } });
+    });
+
+    it('fetches name lists again after 5 minutes', async function() {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-01-05T12:00:00Z'));
+        const projects: MockRoute = { method: 'GET', path: `${acc}/timeentries/projects`, body: [{ id: 9, name: 'Site' }] };
+        const calls = mockApi([projects, entriesRoute([]), noTimer, created]);
+        const client = await connect();
+        const args = create({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', project: { name: 'Site' } }, { dryRun: true });
+
+        await callTool(client, 'tmetric_create_time_entry', args);
+        vi.setSystemTime(new Date('2026-01-05T12:06:00Z'));
+        await callTool(client, 'tmetric_create_time_entry', args);
+
+        expect(calls.filter(call => call.path === `${acc}/timeentries/projects`)).toHaveLength(2);
+    });
+
+    it('task writes clear cached names', async function() {
+        const tasks: MockRoute = { method: 'GET', path: `${acc}/tasks`, body: [{ id: 40, name: 'Review', project: { id: 9 } }] };
+        const calls = mockApi([tasks, entriesRoute([]), noTimer, created, { method: 'PATCH', path: `${acc}/tasks/40`, body: { id: 40 } }]);
+        const client = await connect();
+        const args = create({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', task: { name: 'Review' } }, { dryRun: true });
+
+        await callTool(client, 'tmetric_create_time_entry', args);
+        await callTool(client, 'tmetric_patch_task', { accountId: ACCOUNT_ID, taskId: 40, name: 'Review' });
+        await callTool(client, 'tmetric_create_time_entry', args);
+
+        expect(calls.filter(call => call.path === `${acc}/tasks`)).toHaveLength(2);
     });
 });

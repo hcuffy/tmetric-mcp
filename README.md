@@ -315,7 +315,7 @@ Kind: read-only
 
 Apply the same change to several existing time entries: project, work type, tags, billable flag or note. Times are kept, so nothing is overwritten. Omitted fields stay unchanged. Adjacent entries that become identical are merged into one.
 
-Kind: write
+Kind: **destructive**
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

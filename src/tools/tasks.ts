@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
+import { clearLookupCache } from '../lookup.js';
 import type { TMetricTask } from '../types.js';
 import {
     destructive, READ, result, safe, write
@@ -70,6 +71,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -109,6 +111,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks/${taskId}`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -151,6 +154,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks/${taskId}`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -168,6 +172,7 @@ export function registerTaskTools(server: McpServer): void {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
                 await tmetricRequest<void>('DELETE', `/accounts/${accountId}/tasks/${taskId}`);
+                clearLookupCache();
 
                 return result({ success: true, taskId });
             });

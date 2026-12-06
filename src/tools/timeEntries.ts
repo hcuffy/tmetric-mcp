@@ -204,7 +204,7 @@ export function registerTimeEntryTools(server: McpServer): void {
                 isBillable:   z.boolean().optional().describe('Billable flag to set (billable projects only)'),
                 note:         z.string().optional().describe('Note to set. An empty string clears the notes.')
             },
-            annotations: write(true) },
+            annotations: destructive(true) },
         function({
             accountId: explicitAccountId, userId, timeEntryIds, projectId, workTypeId, addTagIds, removeTagIds, isBillable, note
         }) {

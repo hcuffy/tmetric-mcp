@@ -7,6 +7,7 @@ import {
 
 const acc = `/accounts/${ACCOUNT_ID}`;
 const noOverlaps = { method: 'GET', path: `${acc}/timeentries`, body: [] };
+const noTimer = { method: 'GET', path: `${acc}/timeentries/latest`, body: null };
 
 function posted(calls: RecordedCall[]): unknown {
     return calls.find(call => call.method === 'POST')?.body;
@@ -63,7 +64,8 @@ describe('tool annotations', function() {
         const destructive = tools.filter(tool => tool.annotations?.destructiveHint).map(tool => tool.name);
 
         expect(destructive).toEqual(expect.arrayContaining([
-            'tmetric_delete_task', 'tmetric_delete_time_entry', 'tmetric_create_time_entry', 'tmetric_start_timer'
+            'tmetric_delete_task', 'tmetric_delete_time_entry', 'tmetric_create_time_entry', 'tmetric_start_timer',
+            'tmetric_add_break', 'tmetric_bulk_update_time_entries'
         ]));
     });
 
@@ -178,7 +180,7 @@ describe('timezone handling', function() {
     }
 
     it('sends wall-clock timestamps unchanged without looking up the timezone', async function() {
-        const calls = mockApi([noOverlaps, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
+        const calls = mockApi([noOverlaps, noTimer, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', createEntry('2026-01-05T09:00:00', '2026-01-05T10:30'));
@@ -190,7 +192,7 @@ describe('timezone handling', function() {
     it('converts timestamps with an offset to the profile timezone', async function() {
         const calls = mockApi([
             { method: 'GET', path: '/user', body: user },
-            noOverlaps,
+            noOverlaps, noTimer,
             { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }
         ]);
         const client = await connect();
@@ -203,7 +205,7 @@ describe('timezone handling', function() {
 
     it('uses TMETRIC_TIMEZONE over the profile', async function() {
         vi.stubEnv('TMETRIC_TIMEZONE', 'Europe/Berlin');
-        const calls = mockApi([noOverlaps, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
+        const calls = mockApi([noOverlaps, noTimer, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', createEntry('2026-01-05T08:00:00Z', '2026-01-05T09:00:00Z'));

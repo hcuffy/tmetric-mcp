@@ -201,6 +201,67 @@ const CASES: ToolCase[] = [
     },
     { tool: 'tmetric_list_projects', method: 'GET', path: `${acc}/projects`, response: [{ id: 9, name: 'Site' }] },
     {
+        tool:        'tmetric_get_project_details',
+        args:        { projectId: 9, includeCosts: true, date: '2026-01-05' },
+        method:      'GET',
+        path:        `${acc}/projects/9/details`,
+        response:    { id: 9, name: 'Site', currency: 'EUR' },
+        expectQuery: { includeCosts: 'true', date: '2026-01-05' }
+    },
+    {
+        tool:        'tmetric_get_project_managers',
+        args:        { includeArchived: true },
+        method:      'GET',
+        path:        `${acc}/projects/managers`,
+        response:    [{ id: 1, name: 'Ada' }],
+        expectQuery: { includeArchived: 'true' }
+    },
+    {
+        tool:        'tmetric_get_project_related_entities',
+        args:        { projectIds: [9, 10] },
+        method:      'GET',
+        path:        `${acc}/projects/relatedEntities`,
+        response:    [{ projectId: 9, relatedEntities: {} }],
+        expectQuery: { projectId: ['9', '10'] }
+    },
+    {
+        tool:       'tmetric_create_project',
+        args:       { name: 'Site', clientName: 'Acme', isBillable: true },
+        method:     'POST',
+        path:       `${acc}/projects`,
+        status:     201,
+        response:   { id: 9, name: 'Site' },
+        expectBody: { name: 'Site', client: { name: 'Acme' }, isBillable: true }
+    },
+    {
+        tool:       'tmetric_patch_project',
+        args:       { projectId: 9, budgetSize: 40, clientId: null },
+        method:     'PATCH',
+        path:       `${acc}/projects/9`,
+        response:   { id: 9, budgetSize: 40 },
+        expectBody: { budgetSize: 40, client: null }
+    },
+    {
+        tool:       'tmetric_bulk_update_projects',
+        args:       { projectIds: [9, 10], status: 'archived' },
+        method:     'POST',
+        path:       `${acc}/projects/bulk`,
+        response:   [{ id: 9 }, { id: 10 }],
+        expectBody: { projects: [9, 10], update: { status: 'archived' } }
+    },
+    {
+        tool: 'tmetric_copy_project', args: { projectId: 9 }, method: 'POST', path: `${acc}/projects/9/copy`, response: { id: 20, name: 'Site' }
+    },
+    {
+        tool:         'tmetric_delete_project',
+        args:         { projectId: 9, confirm: true },
+        method:       'DELETE',
+        path:         `${acc}/projects/9`,
+        status:       204,
+        before:       [{ method: 'GET', path: `${acc}/projects/relatedEntities`, body: [{ projectId: 9, relatedEntities: {} }] }],
+        expectResult: { deleted: true, projectId: 9, related: ['No related data.'], relatedEntities: {} }
+    },
+    {
         tool: 'tmetric_get_projects_report',
         args: {
             userId: [0, 7], projectId: [9], includeDone: true, startDate: '2026-01-01', endDate: '2026-01-31'

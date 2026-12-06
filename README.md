@@ -534,13 +534,119 @@ Kind: **destructive**
 
 #### `tmetric_list_projects`
 
-List all projects visible to the current user in the workspace.
+List projects visible to the current user, optionally filtered by client, status, billing type and budget.
 
 Kind: read-only
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `accountId` | integer | no | TMetric account ID |
+| `clientId` | integer[] | no | Only these client IDs. 0 means projects without a client. |
+| `status` | `any` \| `active` \| `done` \| `archived` \| `activeAndDone` | no | Project status filter |
+| `billing` | `any` \| `nonBillable` \| `timeAndMaterials` \| `fixedFee` | no | Billing type filter |
+| `budget` | `any` \| `yes` \| `no` | no | Only projects with (yes) or without (no) a budget |
+
+#### `tmetric_get_project_details`
+
+Get a project's summary and financials: managers, budget and spend, revenue and optionally costs, for the project lifetime or the recurring budget period containing a date. Available to workspace Owners and Super Admins on Trial, Pro and Business plans.
+
+Kind: read-only
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectId` | integer | yes | Project ID |
+| `includeCosts` | boolean | no | Include cost amounts |
+| `date` | string | no | Date YYYY-MM-DD that selects the recurring budget period. Defaults to today. |
+
+#### `tmetric_get_project_managers`
+
+List users assigned as Project Manager to at least one project. Archived projects are skipped unless includeArchived is true.
+
+Kind: read-only
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `includeArchived` | boolean | no | Include managers of archived projects |
+
+#### `tmetric_get_project_related_entities`
+
+For each project, show which related data exists (time entries, tasks, expenses, timesheets, recurring invoice templates) and what deleting the project would do to it: delete, detach, or block the deletion.
+
+Kind: read-only
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectIds` | integer[] | yes | Project IDs |
+
+#### `tmetric_create_project`
+
+Create a project. The client can be given by ID or by name; a client name that does not exist is created with the project. Project names must be unique per client.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `name` | string | yes | Project name |
+| `clientId` | integer | no | Existing client ID |
+| `clientName` | string | no | Client name, used when clientId is not given. Created if missing. |
+| `status` | `active` \| `done` \| `archived` | no | Initial status. Defaults to active. |
+| `isBillable` | boolean | no | Whether time on the project is billable |
+| `invoiceMethod` | `byProjectRate` \| `byPersonRate` \| `byWorkTypeRate` \| `fixedFee` \| `fixedFeeCompound` | no | Billing rate strategy for invoices |
+| `iconUrl` | string | no | URL of a project icon (svg, png or jpeg) |
+
+#### `tmetric_patch_project`
+
+Change a project's status, budget size or client. Omitted fields stay unchanged. Pass clientId null to remove the client and budgetSize null to remove the budget. Archived clients cannot be assigned.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectId` | integer | yes | Project ID |
+| `status` | `active` \| `done` \| `archived` | no | New status |
+| `budgetSize` | number \| null | no | Budget in hours (hour budgets) or money (fee budgets). null removes it. |
+| `clientId` | integer \| null | no | Client ID to assign. null removes the client. |
+
+#### `tmetric_bulk_update_projects`
+
+Set the same status and/or client on several projects. Pass clientId null to remove the client.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectIds` | integer[] | yes | Project IDs |
+| `status` | `active` \| `done` \| `archived` | no | Status to set |
+| `clientId` | integer \| null | no | Client ID to set. null removes the client. |
+
+#### `tmetric_copy_project`
+
+Create an active copy of a project. The copy keeps the client if that client is active. The source project is unchanged.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectId` | integer | yes | ID of the project to copy |
+
+#### `tmetric_delete_project`
+
+Permanently delete a project. Without confirm=true nothing is deleted: the response lists the project's related data (time entries, tasks, expenses, timesheets, invoice templates) and whether each would be deleted, detached or block the deletion. Show that to the user, then call again with confirm=true.
+
+Kind: **destructive**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `projectId` | integer | yes | ID of the project to delete |
+| `confirm` | boolean | no | true to delete after reviewing the related data. Omit to preview only. |
 
 ### Reports
 
@@ -585,5 +691,6 @@ Kind: read-only
 
 - The TMetric API throttles requests. The server retries `429` 3 times, then reports the error.
 - TMetric overwrites entries that overlap a new or moved one. The write tools list the affected entries and support `dryRun`, but they don't prevent the overwrite.
-- `POST /timeentries/bulk` only updates existing entries. `tmetric_create_time_entries` creates entries one request at a time.
+- `tmetric_delete_project` only previews unless called with `confirm: true`. The preview lists related data and whether TMetric will delete it, detach it or refuse the deletion.
+- `POST /timeentries/bulk` and `POST /projects/bulk` only update existing items. `tmetric_create_time_entries` creates entries one request at a time.
 - `tmetric_get_profitability_report` query parameters are not fully documented by TMetric.

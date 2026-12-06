@@ -5,17 +5,15 @@ import type { TMetricTimeEntry } from '../types.js';
 import { result, safe } from './utils.js';
 
 const TimeEntryBodySchema = z.object({
-    id:         z.number().int().optional(),
-    /** YYYY-MM-DDTHH:mm:ss — null means "now" */
-    startTime:  z.string().nullable().optional(),
-    /** YYYY-MM-DDTHH:mm:ss — null means running timer */
-    endTime:    z.string().nullable().optional(),
-    task:       z.object({ id: z.number().int() }).optional(),
-    project:    z.object({ id: z.number().int() }).optional(),
-    note:       z.string().optional(),
-    tags:       z.array(z.object({ id: z.number().int() })).optional(),
-    isBillable: z.boolean().optional(),
-    isInvoiced: z.boolean().optional()
+    id:         z.number().int().optional().describe('Time entry ID'),
+    startTime:  z.string().nullable().optional().describe('Start time YYYY-MM-DDTHH:mm:ss. null means now.'),
+    endTime:    z.string().nullable().optional().describe('End time YYYY-MM-DDTHH:mm:ss. null means the timer is running.'),
+    task:       z.object({ id: z.number().int().describe('Task ID') }).optional().describe('Task to attach'),
+    project:    z.object({ id: z.number().int().describe('Project ID') }).optional().describe('Project to attach'),
+    note:       z.string().optional().describe('Note for the entry'),
+    tags:       z.array(z.object({ id: z.number().int() })).optional().describe('Tags to attach, as [{ id }]'),
+    isBillable: z.boolean().optional().describe('Mark as billable (billable projects only)'),
+    isInvoiced: z.boolean().optional().describe('Mark as invoiced')
 });
 
 export function registerTimeEntryTools(server: McpServer): void {

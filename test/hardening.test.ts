@@ -257,3 +257,51 @@ describe('timezone handling', function() {
         expect(validateConfig).toThrow('TMETRIC_TIMEZONE must be an IANA timezone name');
     });
 });
+
+describe('request robustness', function() {
+    it('reports a timeout clearly', async function() {
+        vi.stubGlobal('fetch', vi.fn(function() {
+            return Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'));
+        }));
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_list_projects', { accountId: ACCOUNT_ID });
+
+        expect(response.isError).toBe(true);
+        expect(response.text).toContain('timed out after 30 seconds');
+    });
+
+    it('passes an abort signal to every request', async function() {
+        const calls = mockApi([{ method: 'GET', path: `${acc}/projects`, body: [] }]);
+        const fetchMock = vi.mocked(fetch);
+        const client = await connect();
+
+        await callTool(client, 'tmetric_list_projects', { accountId: ACCOUNT_ID });
+
+        expect(calls).toHaveLength(1);
+        expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('truncates long non-JSON error bodies', async function() {
+        mockApi([{ method: 'GET', path: `${acc}/projects`, status: 502, body: `<html>${'x'.repeat(5000)}</html>` }]);
+        const client = await connect();
+
+        const response = await callTool(client, 'tmetric_list_projects', { accountId: ACCOUNT_ID });
+
+        expect(response.text.length).toBeLessThan(700);
+        expect(response.text).toContain('…');
+    });
+
+    it('fetches GET /user once for both the account and the timezone', async function() {
+        const calls = mockApi([
+            { method: 'GET', path: '/user', body: { id: 1, activeAccountId: ACCOUNT_ID, timeZone: { id: 'UTC' } } },
+            { method: 'GET', path: `${acc}/timeentries/latest`, body: { id: 6, startTime: '2026-01-05T08:00:00', endTime: null } },
+            { method: 'PUT', path: `${acc}/timeentries/6`, body: { id: 6 } }
+        ]);
+        const client = await connect();
+
+        await callTool(client, 'tmetric_stop_timer');
+
+        expect(calls.filter(call => call.path === '/user')).toHaveLength(1);
+    });
+});

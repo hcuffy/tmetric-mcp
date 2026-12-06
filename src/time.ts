@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { tmetricRequest } from './client.js';
+import { getCurrentUser } from './client.js';
 import { envTimeZone } from './config.js';
 
 /**
@@ -15,9 +15,6 @@ export const TIMESTAMP_HELP =
     'Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, ' +
     'or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), ' +
     'which is converted to your profile timezone.';
-
-/** Zod schema for a timestamp argument. The format is checked again in normalizeTimestamp. */
-export const timestampSchema = z.string().describe(`Timestamp. ${TIMESTAMP_HELP}`);
 
 /** Zod schema for a YYYY-MM-DD date argument. */
 export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Dates must use YYYY-MM-DD');
@@ -38,7 +35,7 @@ export async function resolveTimeZone(): Promise<string> {
     if (cachedProfileTimeZone) {
         return cachedProfileTimeZone;
     }
-    const user = await tmetricRequest<{ timeZone?: { id?: string } }>('GET', '/user');
+    const user = await getCurrentUser();
     cachedProfileTimeZone = user.timeZone?.id || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
     return cachedProfileTimeZone;

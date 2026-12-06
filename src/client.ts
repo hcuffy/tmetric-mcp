@@ -27,6 +27,12 @@ export interface RetryOptions {
 }
 
 const DEFAULT_RETRY: RetryOptions = { maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 30000 };
+
+/** Abort a single request after this long, so a hung connection cannot block a tool call forever. */
+const REQUEST_TIMEOUT_MS = 30000;
+
+/** Longest API error text copied into a tool error. HTML error pages can be large. */
+const MAX_ERROR_TEXT = 500;
 let retryOptions: RetryOptions = { ...DEFAULT_RETRY };
 
 /** Override retry timing. Pass no argument to restore the defaults. */
@@ -56,17 +62,17 @@ function retryDelay(response: Response, attempt: number): number {
 }
 
 async function readApiMessage(response: Response): Promise<string> {
-    const text = await response.text().catch(() => '');
+    let text = await response.text().catch(() => '');
     try {
         const parsed = JSON.parse(text) as { message?: unknown };
         if (typeof parsed.message === 'string' && parsed.message) {
-            return parsed.message;
+            text = parsed.message;
         }
     } catch {
         // Not JSON: fall through to the raw text.
     }
 
-    return text;
+    return text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text;
 }
 
 function describeError(method: string, path: string, status: number, apiMessage: string): string {
@@ -104,10 +110,21 @@ export async function tmetricRequest<T>(
             'Content-Type': 'application/json' },
         body: body !== undefined ? JSON.stringify(body) : undefined };
 
-    let response = await fetch(`${BASE_URL}${path}`, init);
+    async function send(): Promise<Response> {
+        try {
+            return await fetch(`${BASE_URL}${path}`, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        } catch (err) {
+            if (err instanceof Error && err.name === 'TimeoutError') {
+                throw new Error(`TMetric ${method} ${path} timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds. Try again later.`, { cause: err });
+            }
+            throw new Error(`TMetric ${method} ${path} could not be reached: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        }
+    }
+
+    let response = await send();
     for (let attempt = 0; response.status === 429 && attempt < retryOptions.maxRetries; attempt++) {
         await sleep(retryDelay(response, attempt));
-        response = await fetch(`${BASE_URL}${path}`, init);
+        response = await send();
     }
 
     if (!response.ok) {
@@ -121,6 +138,29 @@ export async function tmetricRequest<T>(
     }
 
     return JSON.parse(text) as T;
+}
+
+export interface CurrentUser {
+    activeAccountId?: number;
+    accounts?: Array<{ id: number; name: string }>;
+    timeZone?: { id?: string };
+}
+
+let currentUser: Promise<CurrentUser> | undefined;
+
+/**
+ * GET /user, fetched once per session. Concurrent callers share one request.
+ * A failed request is not cached, so the next call retries.
+ */
+export function getCurrentUser(): Promise<CurrentUser> {
+    if (!currentUser) {
+        currentUser = tmetricRequest<CurrentUser>('GET', '/user');
+        currentUser.catch(function() {
+            currentUser = undefined;
+        });
+    }
+
+    return currentUser;
 }
 
 let cachedAccountId: number | undefined;
@@ -144,10 +184,7 @@ export async function resolveAccountId(explicit?: number): Promise<number> {
         return cachedAccountId;
     }
 
-    const user = await tmetricRequest<{
-    activeAccountId?: number;
-    accounts?: Array<{ id: number; name: string }>;
-  }>('GET', '/user');
+    const user = await getCurrentUser();
 
     if (user.activeAccountId) {
         cachedAccountId = user.activeAccountId;
@@ -177,9 +214,10 @@ export async function resolveAccountId(explicit?: number): Promise<number> {
     );
 }
 
-/** Clear the cached accountId (useful for testing or account switching). */
+/** Clear the cached accountId and user profile (useful for testing or account switching). */
 export function clearAccountIdCache(): void {
     cachedAccountId = undefined;
+    currentUser = undefined;
 }
 
 /** Validate token is present at startup — call this before connecting transport. */

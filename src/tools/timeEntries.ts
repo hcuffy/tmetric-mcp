@@ -2,36 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
 import type { TMetricTimeEntry } from '../types.js';
-import { dateSchema, normalizeTimestamp, nowInProfileTimeZone, TIMESTAMP_HELP } from '../time.js';
+import { dateSchema, normalizeTimestamp, TIMESTAMP_HELP } from '../time.js';
+import { registerTimeEntryWriteTools } from './timeEntryWrites.js';
 import {
     destructive, READ, result, safe, write
 } from './utils.js';
 
-const TimeEntryBodySchema = z.object({
-    id:        z.number().int().optional().describe('Time entry ID'),
-    startTime: z.string().nullable().optional().describe('Start time. null means now. See the timestamp formats in the tool description.'),
-    endTime:   z.string().nullable().optional()
-        .describe('End time. null means the timer is running. See the timestamp formats in the tool description.'),
-    task:       z.object({ id: z.number().int().describe('Task ID') }).optional().describe('Task to attach'),
-    project:    z.object({ id: z.number().int().describe('Project ID') }).optional().describe('Project to attach'),
-    note:       z.string().optional().describe('Note for the entry'),
-    tags:       z.array(z.object({ id: z.number().int() })).optional().describe('Tags to attach, as [{ id }]'),
-    isBillable: z.boolean().optional().describe('Mark as billable (billable projects only)'),
-    isInvoiced: z.boolean().optional().describe('Mark as invoiced')
-});
-
-type TimeEntryBody = z.infer<typeof TimeEntryBodySchema>;
-
-async function normalizeEntryTimes(entry: TimeEntryBody): Promise<TimeEntryBody> {
-    const normalized = { ...entry };
-    if ('startTime' in entry) {
-        normalized.startTime = await normalizeTimestamp(entry.startTime, 'startTime');
-    }
-    if ('endTime' in entry) {
-        normalized.endTime = await normalizeTimestamp(entry.endTime, 'endTime');
-    }
-
-    return normalized;
+function userQuery(userId: number | undefined): string {
+    return userId !== undefined ? `?userId=${userId}` : '';
 }
 
 export function registerTimeEntryTools(server: McpServer): void {
@@ -60,60 +38,6 @@ export function registerTimeEntryTools(server: McpServer): void {
                 }
                 const queryString = params.toString() ? `?${params}` : '';
                 const data = await tmetricRequest<TMetricTimeEntry[]>('GET', `/accounts/${accountId}/timeentries${queryString}`);
-
-                return result(data);
-            });
-        }
-    );
-
-    server.registerTool(
-        'tmetric_create_time_entry',
-        { title: 'Create Time Entry',
-            description:
-        'Create a new time entry. WARNING: overlapping entries are overwritten (destructive). ' +
-        'Body uses nested objects: project:{id}, task:{id}, tags:[{id}]. Field is \'note\' not \'description\'. ' +
-        `Timestamps: ${TIMESTAMP_HELP} null startTime means now.`,
-            inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID'),
-                userId:    z.number().int().optional().describe('User ID (0 = current user)'),
-                entry:     TimeEntryBodySchema.describe('Time entry data') },
-            annotations: destructive(false) },
-        function({ accountId: explicitAccountId, userId, entry }) {
-            return safe(async function() {
-                const accountId = await resolveAccountId(explicitAccountId);
-                const params = new URLSearchParams();
-                if (userId !== undefined) {
-                    params.set('userId', String(userId));
-                }
-                const queryString = params.toString() ? `?${params}` : '';
-                const data = await tmetricRequest<TMetricTimeEntry>(
-                    'POST',
-                    `/accounts/${accountId}/timeentries${queryString}`,
-                    await normalizeEntryTimes(entry)
-                );
-
-                return result(data);
-            });
-        }
-    );
-
-    server.registerTool(
-        'tmetric_update_time_entry',
-        { title: 'Update Time Entry',
-            description:
-        'Update an existing time entry by ID. Also the canonical way to stop a running timer: set endTime to the stop time. ' +
-        `Timestamps: ${TIMESTAMP_HELP}`,
-            inputSchema: { accountId:   z.number().int().optional().describe('TMetric account ID'),
-                timeEntryId: z.number().int().describe('ID of the time entry to update'),
-                entry:       TimeEntryBodySchema.describe('Updated time entry data') },
-            annotations: destructive(true) },
-        function({ accountId: explicitAccountId, timeEntryId, entry }) {
-            return safe(async function() {
-                const accountId = await resolveAccountId(explicitAccountId);
-                const data = await tmetricRequest<TMetricTimeEntry>(
-                    'PUT',
-                    `/accounts/${accountId}/timeentries/${timeEntryId}`,
-                    await normalizeEntryTimes(entry)
-                );
 
                 return result(data);
             });
@@ -267,27 +191,98 @@ export function registerTimeEntryTools(server: McpServer): void {
     );
 
     server.registerTool(
-        'tmetric_start_timer',
-        { title: 'Start Timer',
+        'tmetric_bulk_update_time_entries',
+        { title: 'Bulk Update Time Entries',
             description:
-        'Start a new timer (running time entry). Uses startTime=null to start now with endTime=null (open). ' +
-        'Optionally attach a project, task, note, or tags. WARNING: overwrites overlapping entries.',
+        'Apply the same change to several existing time entries: project, work type, tags, billable flag or note. ' +
+        'Times are kept, so nothing is overwritten. Omitted fields stay unchanged. ' +
+        'Adjacent entries that become identical are merged into one.',
             inputSchema: {
-                accountId:  z.number().int().optional().describe('TMetric account ID'),
-                projectId:  z.number().int().optional().describe('Project ID to attach'),
-                taskId:     z.number().int().optional().describe('Task ID to attach'),
-                note:       z.string().optional().describe('Note/description for the timer'),
-                tags:       z.array(z.number().int()).optional().describe('Tag IDs to attach'),
-                isBillable: z.boolean().optional().describe('Mark as billable'),
-                startTime:  z.string().optional().describe(`Optional start time. Omit to start now. ${TIMESTAMP_HELP}`)
+                accountId:    z.number().int().optional().describe('TMetric account ID'),
+                userId:       z.number().int().optional().describe('User ID (0 = current user)'),
+                timeEntryIds: z.array(z.number().int()).min(1).describe('IDs of the time entries to change'),
+                projectId:    z.number().int().optional().describe('Project ID to set'),
+                workTypeId:   z.number().int().optional().describe('Work type (tag) ID to set'),
+                addTagIds:    z.array(z.number().int()).optional().describe('Tag IDs to add'),
+                removeTagIds: z.array(z.number().int()).optional().describe('Tag IDs to remove'),
+                isBillable:   z.boolean().optional().describe('Billable flag to set (billable projects only)'),
+                note:         z.string().optional().describe('Note to set. An empty string clears the notes.')
             },
-            annotations: destructive(false) },
+            annotations: write(true) },
         function({
-            accountId: explicitAccountId, projectId, taskId, note, tags, isBillable, startTime
+            accountId: explicitAccountId, userId, timeEntryIds, projectId, workTypeId, addTagIds, removeTagIds, isBillable, note
         }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
-                const body: Record<string, unknown> = { startTime: await normalizeTimestamp(startTime, 'startTime') ?? null, endTime: null };
+                const body: Record<string, unknown> = { timeEntries: timeEntryIds };
+                if (projectId !== undefined) {
+                    body.projectId = { id: projectId };
+                }
+                if (workTypeId !== undefined) {
+                    body.workType = { id: workTypeId };
+                }
+                if (addTagIds) {
+                    body.addedTags = addTagIds.map(id => ({ id }));
+                }
+                if (removeTagIds) {
+                    body.removedTags = removeTagIds.map(id => ({ id }));
+                }
+                if (isBillable !== undefined) {
+                    body.isBillable = isBillable;
+                }
+                if (note !== undefined) {
+                    body.note = note;
+                }
+                const data = await tmetricRequest<unknown>('POST', `/accounts/${accountId}/timeentries/bulk${userQuery(userId)}`, body);
+
+                return result(data ?? { success: true, timeEntryIds });
+            });
+        }
+    );
+
+    server.registerTool(
+        'tmetric_get_time_tracking_statuses',
+        { title: 'Get Time Tracking Statuses',
+            description:
+        'Get what workspace members are tracking right now: active timer, workday start and finish, ' +
+        'seconds worked today, timezone and time off.',
+            inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID'),
+                teamId:    z.number().int().optional().describe('Only members of this team') },
+            annotations: READ },
+        function({ accountId: explicitAccountId, teamId }) {
+            return safe(async function() {
+                const accountId = await resolveAccountId(explicitAccountId);
+                const query = teamId !== undefined ? `?teamId=${teamId}` : '';
+                const data = await tmetricRequest<unknown[]>('GET', `/accounts/${accountId}/timeentries/statuses${query}`);
+
+                return result(data);
+            });
+        }
+    );
+
+    server.registerTool(
+        'tmetric_pin_recent_time_entry',
+        { title: 'Pin Recent Time Entry',
+            description:
+        'Pin or unpin an item in the recent time entries list. The item is identified by its project, task, note and tags, ' +
+        'as returned by tmetric_get_recent_time_entries.',
+            inputSchema: {
+                accountId:  z.number().int().optional().describe('TMetric account ID'),
+                userId:     z.number().int().optional().describe('User ID (0 = current user)'),
+                isPinned:   z.boolean().describe('true to pin, false to unpin'),
+                projectId:  z.number().int().optional().describe('Project ID of the recent item'),
+                taskId:     z.number().int().optional().describe('Task ID of the recent item'),
+                note:       z.string().optional().describe('Note of the recent item'),
+                tagIds:     z.array(z.number().int()).optional().describe('Tag IDs of the recent item'),
+                isBillable: z.boolean().optional().describe('Billable flag of the recent item')
+            },
+            annotations: write(true) },
+        function({
+            accountId: explicitAccountId, userId, isPinned, projectId, taskId, note, tagIds, isBillable
+        }) {
+            return safe(async function() {
+                const accountId = await resolveAccountId(explicitAccountId);
+                const body: Record<string, unknown> = { isPinned };
                 if (projectId !== undefined) {
                     body.project = { id: projectId };
                 }
@@ -297,61 +292,18 @@ export function registerTimeEntryTools(server: McpServer): void {
                 if (note !== undefined) {
                     body.note = note;
                 }
-                if (tags !== undefined) {
-                    body.tags = tags.map(function(id: number) {
-                        return { id };
-                    });
+                if (tagIds) {
+                    body.tags = tagIds.map(id => ({ id }));
                 }
                 if (isBillable !== undefined) {
                     body.isBillable = isBillable;
                 }
-                const data = await tmetricRequest<TMetricTimeEntry>(
-                    'POST',
-                    `/accounts/${accountId}/timeentries`,
-                    body
-                );
+                const data = await tmetricRequest<unknown>('PUT', `/accounts/${accountId}/timeentries/recent${userQuery(userId)}`, body);
 
-                return result(data);
+                return result(data ?? { success: true, isPinned });
             });
         }
     );
 
-    server.registerTool(
-        'tmetric_stop_timer',
-        { title: 'Stop Timer',
-            description:
-        'Stop the currently running timer by setting its endTime. ' +
-        'Resolves the running entry from tmetric_get_latest_time_entry if no timeEntryId is given.',
-            inputSchema: { accountId:   z.number().int().optional().describe('TMetric account ID'),
-                timeEntryId: z.number().int().optional()
-                    .describe('ID of the running time entry to stop. Resolved automatically from latest if omitted.'),
-                endTime: z.string().optional().describe(`Stop time. Defaults to now in your TMetric profile timezone. ${TIMESTAMP_HELP}`) },
-            annotations: write(false) },
-        function({ accountId: explicitAccountId, timeEntryId, endTime }) {
-            return safe(async function() {
-                const accountId = await resolveAccountId(explicitAccountId);
-                let entryId = timeEntryId;
-
-                if (entryId === undefined) {
-                    const latest = await tmetricRequest<TMetricTimeEntry | null>(
-                        'GET',
-                        `/accounts/${accountId}/timeentries/latest`
-                    );
-                    if (!latest || latest.endTime !== null) {
-                        return result({ success: false, message: 'No running timer found.' });
-                    }
-                    entryId = latest.id;
-                }
-
-                const stopTime = await normalizeTimestamp(endTime, 'endTime') ?? await nowInProfileTimeZone();
-                const data = await tmetricRequest<TMetricTimeEntry>(
-                    'PUT',
-                    `/accounts/${accountId}/timeentries/${entryId}`,
-                    { endTime: stopTime }
-                );
-
-                return result(data);
-            });
-        }
-    );
+    registerTimeEntryWriteTools(server);
 }

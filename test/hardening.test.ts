@@ -1,9 +1,16 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from '../src/server.js';
-import { ACCOUNT_ID, callTool, connect, mockApi } from './helpers.js';
+import {
+    ACCOUNT_ID, callTool, connect, mockApi, type RecordedCall
+} from './helpers.js';
 
 const acc = `/accounts/${ACCOUNT_ID}`;
+const noOverlaps = { method: 'GET', path: `${acc}/timeentries`, body: [] };
+
+function posted(calls: RecordedCall[]): unknown {
+    return calls.find(call => call.method === 'POST')?.body;
+}
 
 describe('read-only mode', function() {
     it('lists only read-only tools when TMETRIC_READ_ONLY=1', async function() {
@@ -171,18 +178,19 @@ describe('timezone handling', function() {
     }
 
     it('sends wall-clock timestamps unchanged without looking up the timezone', async function() {
-        const calls = mockApi([{ method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
+        const calls = mockApi([noOverlaps, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', createEntry('2026-01-05T09:00:00', '2026-01-05T10:30'));
 
-        expect(calls.map(call => call.path)).toEqual([`${acc}/timeentries`]);
-        expect(calls[0].body).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:30:00' });
+        expect(calls.some(call => call.path === '/user')).toBe(false);
+        expect(posted(calls)).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:30:00' });
     });
 
     it('converts timestamps with an offset to the profile timezone', async function() {
         const calls = mockApi([
             { method: 'GET', path: '/user', body: user },
+            noOverlaps,
             { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }
         ]);
         const client = await connect();
@@ -190,17 +198,17 @@ describe('timezone handling', function() {
         await callTool(client, 'tmetric_create_time_entry', createEntry('2026-01-05T14:00:00Z', '2026-07-05T16:00:00+02:00'));
 
         // New York is UTC-5 in January and UTC-4 in July.
-        expect(calls.at(-1)?.body).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-07-05T10:00:00' });
+        expect(posted(calls)).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-07-05T10:00:00' });
     });
 
     it('uses TMETRIC_TIMEZONE over the profile', async function() {
         vi.stubEnv('TMETRIC_TIMEZONE', 'Europe/Berlin');
-        const calls = mockApi([{ method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
+        const calls = mockApi([noOverlaps, { method: 'POST', path: `${acc}/timeentries`, body: { id: 1 } }]);
         const client = await connect();
 
         await callTool(client, 'tmetric_create_time_entry', createEntry('2026-01-05T08:00:00Z', '2026-01-05T09:00:00Z'));
 
-        expect(calls[0].body).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00' });
+        expect(posted(calls)).toEqual({ startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00' });
     });
 
     it.each(['2026-01-05 09:00', '09:00', '2026-01-05', 'tomorrow 9am', '2026-02-30T10:00:00'])(
@@ -222,13 +230,14 @@ describe('timezone handling', function() {
         vi.setSystemTime(new Date('2026-01-05T17:15:00Z'));
         const calls = mockApi([
             { method: 'GET', path: '/user', body: user },
+            { method: 'GET', path: `${acc}/timeentries/latest`, body: { id: 6, startTime: '2026-01-05T08:00:00', endTime: null } },
             { method: 'PUT', path: `${acc}/timeentries/6`, body: { id: 6 } }
         ]);
         const client = await connect();
 
         await callTool(client, 'tmetric_stop_timer', { accountId: ACCOUNT_ID, timeEntryId: 6 });
 
-        expect(calls.at(-1)?.body).toEqual({ endTime: '2026-01-05T12:15:00' });
+        expect(calls.at(-1)?.body).toEqual({ startTime: '2026-01-05T08:00:00', endTime: '2026-01-05T12:15:00' });
     });
 
     it('rejects dates that are not YYYY-MM-DD', async function() {

@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
 import type { TMetricProjectsReport, TMetricProfitabilityReport } from '../types.js';
-import { result, safe } from './utils.js';
+import { dateSchema } from '../time.js';
+import { READ, result, safe } from './utils.js';
 
 function appendArrayParam(params: URLSearchParams, key: string, values: number[] | undefined): void {
     if (!values || values.length === 0) {
@@ -29,10 +30,10 @@ export function registerReportTools(server: McpServer): void {
                 clientId:    z.array(z.number().int()).optional().describe('Filter by client IDs'),
                 projectId:   z.array(z.number().int()).optional().describe('Filter by project IDs'),
                 includeDone: z.boolean().optional().describe('Include completed projects'),
-                startDate:   z.string().optional().describe('Start date YYYY-MM-DD (inclusive)'),
-                endDate:     z.string().optional().describe('End date YYYY-MM-DD (inclusive)')
+                startDate:   dateSchema.optional().describe('Start date YYYY-MM-DD (inclusive)'),
+                endDate:     dateSchema.optional().describe('End date YYYY-MM-DD (inclusive)')
             },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function({
             accountId: explicitAccountId, userId, teamId, clientId, projectId, includeDone, startDate, endDate
         }) {
@@ -71,9 +72,9 @@ export function registerReportTools(server: McpServer): void {
         'Note: exact query parameters for this endpoint are unverified — ' +
         'pass startDate and endDate as a best guess. Expand in Swagger to confirm.',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID'),
-                startDate: z.string().optional().describe('Start date YYYY-MM-DD (inclusive)'),
-                endDate:   z.string().optional().describe('End date YYYY-MM-DD (inclusive)') },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+                startDate: dateSchema.optional().describe('Start date YYYY-MM-DD (inclusive)'),
+                endDate:   dateSchema.optional().describe('End date YYYY-MM-DD (inclusive)') },
+            annotations: READ },
         function({ accountId: explicitAccountId, startDate, endDate }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);

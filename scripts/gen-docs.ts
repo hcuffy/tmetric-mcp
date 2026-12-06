@@ -82,7 +82,7 @@ function renderTool(tool: Tool): string {
 }
 
 async function listTools(group: ToolGroup): Promise<Tool[]> {
-    const server = createServer([group]);
+    const server = createServer({ groups: [group], readOnly: false });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     const client = new Client({ name: 'gen-docs', version: '0.0.0' });

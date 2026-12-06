@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
 import type { TMetricProject } from '../types.js';
-import { result, safe } from './utils.js';
+import { READ, result, safe } from './utils.js';
 
 export function registerProjectTools(server: McpServer): void {
     server.registerTool(
@@ -10,7 +10,7 @@ export function registerProjectTools(server: McpServer): void {
         { title:       'List Projects',
             description: 'List all projects visible to the current user in the workspace.',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID') },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function({ accountId: explicitAccountId }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);

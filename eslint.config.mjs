@@ -84,7 +84,8 @@ export default [...compat.extends(
         'no-return-assign':             'error',
         'no-unmodified-loop-condition': 'error',
         'no-useless-return':            'error',
-        'no-unused-vars':               'error',
+        // Superseded by @typescript-eslint/no-unused-vars, which understands types and parameter properties.
+        'no-unused-vars':               'off',
         'no-var':                       'error',
 
         'object-shorthand': ['error', 'always', { avoidQuotes: true }],

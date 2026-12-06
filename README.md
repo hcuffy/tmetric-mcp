@@ -116,6 +116,34 @@ Add this block to `~/.cursor/mcp.json`:
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `TMETRIC_API_TOKEN` | yes | Personal API token. Valid for 1 year. Generating a new token invalidates the old one. |
+| `TMETRIC_READ_ONLY` | no | Set to `1` to hide every tool that creates, changes or deletes data. Only read-only tools are listed. |
+| `TMETRIC_ACCOUNT_ID` | no | Workspace ID to use when a tool call has no `accountId`. Useful if you belong to several workspaces. |
+| `TMETRIC_TIMEZONE` | no | IANA timezone such as `Europe/Berlin`. Overrides the timezone from your TMetric profile when converting timestamps. |
+
+Example with read-only mode and a fixed workspace:
+
+```json
+"env": {
+  "TMETRIC_API_TOKEN": "YOUR_TOKEN_HERE",
+  "TMETRIC_READ_ONLY": "1",
+  "TMETRIC_ACCOUNT_ID": "123456"
+}
+```
+
+### Timestamps and timezones
+
+TMetric stores times as wall-clock time without an offset, in the timezone set in your TMetric profile. Tools accept two formats:
+
+- `YYYY-MM-DDTHH:mm:ss` (seconds optional): wall-clock time in your profile timezone. Sent unchanged.
+- ISO 8601 with an offset, such as `2026-01-05T09:00:00+01:00` or `2026-01-05T08:00:00Z`: converted to your profile timezone first.
+
+Anything else is rejected, for example `2026-01-05 09:00`, `09:00` or a date without a time. "Now" (for example when `tmetric_stop_timer` has no `endTime`) is the current time in your profile timezone. The profile timezone comes from `GET /user`. `TMETRIC_TIMEZONE` overrides it.
+
+### Errors
+
+- `429 Too Many Requests` is retried up to 3 times with exponential backoff, honouring `Retry-After`. If it still fails, the tool says so.
+- `401` explains that the token expired or was replaced, and how to get a new one.
+- `400`, `403` and `404` include TMetric's message and a hint about the likely cause.
 
 ## Development
 
@@ -195,7 +223,7 @@ Kind: read-only
 
 #### `tmetric_create_time_entry`
 
-Create a new time entry. WARNING: overlapping entries are overwritten (destructive). Body uses nested objects: project:{id}, task:{id}, tags:[{id}]. Field is 'note' not 'description'. Timestamps: YYYY-MM-DDTHH:mm:ss or null (null = now).
+Create a new time entry. WARNING: overlapping entries are overwritten (destructive). Body uses nested objects: project:{id}, task:{id}, tags:[{id}]. Field is 'note' not 'description'. Timestamps: Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. null startTime means now.
 
 Kind: **destructive**
 
@@ -205,8 +233,8 @@ Kind: **destructive**
 | `userId` | integer | no | User ID (0 = current user) |
 | `entry` | object | yes | Time entry data |
 | `entry.id` | integer | no | Time entry ID |
-| `entry.startTime` | string \| null | no | Start time YYYY-MM-DDTHH:mm:ss. null means now. |
-| `entry.endTime` | string \| null | no | End time YYYY-MM-DDTHH:mm:ss. null means the timer is running. |
+| `entry.startTime` | string \| null | no | Start time. null means now. See the timestamp formats in the tool description. |
+| `entry.endTime` | string \| null | no | End time. null means the timer is running. See the timestamp formats in the tool description. |
 | `entry.task` | object | no | Task to attach |
 | `entry.task.id` | integer | yes | Task ID |
 | `entry.project` | object | no | Project to attach |
@@ -218,9 +246,9 @@ Kind: **destructive**
 
 #### `tmetric_update_time_entry`
 
-Update an existing time entry by ID. Also the canonical way to stop a running timer: set endTime to the stop time.
+Update an existing time entry by ID. Also the canonical way to stop a running timer: set endTime to the stop time. Timestamps: Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone.
 
-Kind: write
+Kind: **destructive**
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -228,8 +256,8 @@ Kind: write
 | `timeEntryId` | integer | yes | ID of the time entry to update |
 | `entry` | object | yes | Updated time entry data |
 | `entry.id` | integer | no | Time entry ID |
-| `entry.startTime` | string \| null | no | Start time YYYY-MM-DDTHH:mm:ss. null means now. |
-| `entry.endTime` | string \| null | no | End time YYYY-MM-DDTHH:mm:ss. null means the timer is running. |
+| `entry.startTime` | string \| null | no | Start time. null means now. See the timestamp formats in the tool description. |
+| `entry.endTime` | string \| null | no | End time. null means the timer is running. See the timestamp formats in the tool description. |
 | `entry.task` | object | no | Task to attach |
 | `entry.task.id` | integer | yes | Task ID |
 | `entry.project` | object | no | Project to attach |
@@ -294,12 +322,12 @@ Kind: read-only
 
 Add a break to the current timeline. Sending endTime=null is also a way to stop a running timer.
 
-Kind: write
+Kind: **destructive**
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `accountId` | integer | no | TMetric account ID |
-| `endTime` | string \| null | no | End time of break YYYY-MM-DDTHH:mm:ss, or null to stop timer |
+| `endTime` | string \| null | no | End time of break, or null to stop the timer now. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
 
 #### `tmetric_get_active_timer`
 
@@ -325,7 +353,7 @@ Kind: **destructive**
 | `note` | string | no | Note/description for the timer |
 | `tags` | integer[] | no | Tag IDs to attach |
 | `isBillable` | boolean | no | Mark as billable |
-| `startTime` | string | no | Optional custom start time YYYY-MM-DDTHH:mm:ss. Omit to start now. |
+| `startTime` | string | no | Optional start time. Omit to start now. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
 
 #### `tmetric_stop_timer`
 
@@ -337,7 +365,7 @@ Kind: write
 |---|---|---|---|
 | `accountId` | integer | no | TMetric account ID |
 | `timeEntryId` | integer | no | ID of the running time entry to stop. Resolved automatically from latest if omitted. |
-| `endTime` | string | no | Stop time YYYY-MM-DDTHH:mm:ss. Defaults to current time if omitted. |
+| `endTime` | string | no | Stop time. Defaults to now in your TMetric profile timezone. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
 
 ### Tasks
 
@@ -379,7 +407,7 @@ Kind: write
 
 Fully update (replace) a task by ID.
 
-Kind: write
+Kind: **destructive**
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -462,13 +490,13 @@ Kind: read-only
 
 ## Notes
 
-- All `accountId` params are optional — the server resolves it automatically from `GET /user` on first call and caches it. Pass `accountId` explicitly if you have multiple accounts.
-- Timestamps in request bodies use `YYYY-MM-DDTHH:mm:ss` (no timezone offset). `null` means "now" for `startTime` or "still running" for `endTime`.
-- Date query params use `YYYY-MM-DD`.
-- Error messages include the HTTP method, path, status code, response body, and an actionable hint.
+- All `accountId` params are optional. The server uses, in order: the `accountId` argument, `TMETRIC_ACCOUNT_ID`, then `activeAccountId` from `GET /user` (cached).
+- `null` means "now" for `startTime` and "still running" for `endTime`.
+- Date params use `YYYY-MM-DD`. Other formats are rejected.
+- Error messages include the HTTP method, path, status code, TMetric's message and a hint.
 
 ## Known limits
 
-- The TMetric API throttles requests and answers `429 Too Many Requests` when the limit is hit.
+- The TMetric API throttles requests. The server retries `429` 3 times, then reports the error.
 - Creating a time entry or starting a timer overwrites any entries that overlap it. This is TMetric behaviour.
 - `tmetric_get_profitability_report` query parameters are not fully documented by TMetric.

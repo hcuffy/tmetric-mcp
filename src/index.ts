@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { validateTokenAtStartup } from './client.js';
+import { validateConfig } from './config.js';
 import { createServer } from './server.js';
 
 validateTokenAtStartup();
+validateConfig();
 
 const server = createServer();
 

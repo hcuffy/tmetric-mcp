@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { vi } from 'vitest';
-import { createServer, type ToolGroup } from '../src/server.js';
+import { createServer, type ServerOptions } from '../src/server.js';
 
 export const ACCOUNT_ID = 1001;
 
@@ -70,8 +70,8 @@ export function mockApi(routes: MockRoute[]): RecordedCall[] {
     return calls;
 }
 
-export async function connect(groups?: ToolGroup[]): Promise<Client> {
-    const server = createServer(groups);
+export async function connect(options?: ServerOptions): Promise<Client> {
+    const server = createServer(options);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     const client = new Client({ name: 'test', version: '0.0.0' });

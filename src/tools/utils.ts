@@ -3,7 +3,9 @@ export function result(data: unknown) {
 }
 
 export function errorResult(err: unknown) {
-    return { content: [{ type: 'text' as const, text: String(err) }],
+    const text = err instanceof Error ? err.message : String(err);
+
+    return { content: [{ type: 'text' as const, text }],
         isError: true as const };
 }
 
@@ -13,4 +15,17 @@ export async function safe<T>(fn: () => Promise<T>): Promise<T | ReturnType<type
     } catch (err) {
         return errorResult(err);
     }
+}
+
+/** Annotations for GET tools. */
+export const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: true } as const;
+
+/** Annotations for tools that create or change data without destroying any. */
+export function write(idempotent: boolean) {
+    return { readOnlyHint: false, destructiveHint: false, idempotentHint: idempotent, openWorldHint: true } as const;
+}
+
+/** Annotations for tools that delete, replace or overwrite data. */
+export function destructive(idempotent: boolean) {
+    return { readOnlyHint: false, destructiveHint: true, idempotentHint: idempotent, openWorldHint: true } as const;
 }

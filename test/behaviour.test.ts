@@ -48,7 +48,9 @@ describe('timer wrappers', function() {
 
         await callTool(client, 'tmetric_stop_timer', { accountId: ACCOUNT_ID, endTime: '2026-01-05T12:00:00' });
 
-        expect(calls.at(-1)).toMatchObject({ method: 'PUT', path: `${acc}/timeentries/6`, body: { endTime: '2026-01-05T12:00:00' } });
+        expect(calls.at(-1)).toMatchObject({ method: 'PUT',
+            path:   `${acc}/timeentries/6`,
+            body:   { startTime: '2026-01-05T11:00:00', endTime: '2026-01-05T12:00:00' } });
     });
 
     it('stop_timer does nothing when no timer is running', async function() {

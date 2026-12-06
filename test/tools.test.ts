@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ACCOUNT_ID, callTool, connect, mockApi } from './helpers.js';
+import {
+    ACCOUNT_ID, callTool, connect, mockApi, type MockRoute
+} from './helpers.js';
 
 interface ToolCase {
     tool: string;
@@ -11,11 +13,17 @@ interface ToolCase {
     expectBody?: unknown;
     expectQuery?: Record<string, string | string[]>;
     expectResult?: unknown;
+    /** Routes for calls the tool makes before the main one, such as the overlap check. */
+    before?: MockRoute[];
 }
 
 const acc = `/accounts/${ACCOUNT_ID}`;
 const entry = { id: 5, startTime: '2026-01-05T09:00:00', endTime: '2026-01-05T10:00:00', note: 'work' };
-const running = { id: 6, startTime: '2026-01-05T11:00:00', endTime: null };
+const running = {
+    id: 6, startTime: '2026-01-05T11:00:00', endTime: null, project: { id: 9, name: 'Site' }, note: 'focus'
+};
+const noOverlaps: MockRoute = { method: 'GET', path: `${acc}/timeentries`, body: [] };
+const utcProfile: MockRoute = { method: 'GET', path: '/user', body: { id: 1, timeZone: { id: 'UTC' } } };
 
 /** One happy-path case per tool. The error test reuses each case with a 404 response. */
 const CASES: ToolCase[] = [
@@ -43,21 +51,35 @@ const CASES: ToolCase[] = [
         expectQuery: { userId: '0', startDate: '2026-01-05', endDate: '2026-01-06' }
     },
     {
-        tool:       'tmetric_create_time_entry',
-        args:       { entry: { startTime: entry.startTime, endTime: entry.endTime, note: 'work', project: { id: 9 } } },
-        method:     'POST',
-        path:       `${acc}/timeentries`,
-        status:     201,
-        response:   entry,
-        expectBody: { startTime: entry.startTime, endTime: entry.endTime, note: 'work', project: { id: 9 } }
+        tool:         'tmetric_create_time_entry',
+        args:         { entry: { startTime: entry.startTime, endTime: entry.endTime, note: 'work', project: { id: 9 } } },
+        method:       'POST',
+        path:         `${acc}/timeentries`,
+        status:       201,
+        response:     entry,
+        before:       [noOverlaps],
+        expectBody:   { startTime: entry.startTime, endTime: entry.endTime, note: 'work', project: { id: 9 } },
+        expectResult: { created: entry, overwritten: [], resolved: [] }
     },
     {
-        tool:       'tmetric_update_time_entry',
-        args:       { timeEntryId: 5, entry: { note: 'edited' } },
-        method:     'PUT',
-        path:       `${acc}/timeentries/5`,
-        response:   { ...entry, note: 'edited' },
-        expectBody: { note: 'edited' }
+        tool:         'tmetric_create_time_entries',
+        args:         { entries: [{ startTime: entry.startTime, endTime: entry.endTime, note: 'work' }] },
+        method:       'POST',
+        path:         `${acc}/timeentries`,
+        status:       201,
+        response:     entry,
+        before:       [noOverlaps],
+        expectBody:   { startTime: entry.startTime, endTime: entry.endTime, note: 'work' },
+        expectResult: { created: [{ index: 0, created: entry, overwritten: [] }] }
+    },
+    {
+        tool:         'tmetric_update_time_entry',
+        args:         { timeEntryId: 5, entry: { note: 'edited' } },
+        method:       'PUT',
+        path:         `${acc}/timeentries/5`,
+        response:     { ...entry, note: 'edited' },
+        expectBody:   { note: 'edited' },
+        expectResult: { updated: { ...entry, note: 'edited' }, overwritten: [], resolved: [] }
     },
     {
         tool:         'tmetric_delete_time_entry',
@@ -96,9 +118,11 @@ const CASES: ToolCase[] = [
         path:       `${acc}/timeentries`,
         status:     201,
         response:   running,
+        before:     [utcProfile, noOverlaps],
         expectBody: {
-            startTime: null, endTime: null, project: { id: 9 }, task: { id: 4 }, note: 'focus', tags: [{ id: 2 }], isBillable: true
-        }
+            startTime: null, endTime: null, project: { id: 9 }, task: { id: 4 }, tags: [{ id: 2 }], note: 'focus', isBillable: true
+        },
+        expectResult: { started: running, affected: [], resolved: [] }
     },
     {
         tool:       'tmetric_stop_timer',
@@ -106,7 +130,37 @@ const CASES: ToolCase[] = [
         method:     'PUT',
         path:       `${acc}/timeentries/6`,
         response:   { ...running, endTime: '2026-01-05T12:00:00' },
-        expectBody: { endTime: '2026-01-05T12:00:00' }
+        before:     [{ method: 'GET', path: `${acc}/timeentries/latest`, body: running }],
+        expectBody: { startTime: running.startTime, endTime: '2026-01-05T12:00:00', project: { id: 9 }, note: 'focus' }
+    },
+    {
+        tool: 'tmetric_bulk_update_time_entries',
+        args: {
+            userId: 0, timeEntryIds: [5, 6], projectId: 9, addTagIds: [2], note: ''
+        },
+        method:       'POST',
+        path:         `${acc}/timeentries/bulk`,
+        status:       204,
+        expectBody:   { timeEntries: [5, 6], projectId: { id: 9 }, addedTags: [{ id: 2 }], note: '' },
+        expectQuery:  { userId: '0' },
+        expectResult: { success: true, timeEntryIds: [5, 6] }
+    },
+    {
+        tool:        'tmetric_get_time_tracking_statuses',
+        args:        { teamId: 3 },
+        method:      'GET',
+        path:        `${acc}/timeentries/statuses`,
+        response:    [{ user: { id: 1 }, totalSeconds: 3600 }],
+        expectQuery: { teamId: '3' }
+    },
+    {
+        tool:         'tmetric_pin_recent_time_entry',
+        args:         { isPinned: true, projectId: 9, note: 'work' },
+        method:       'PUT',
+        path:         `${acc}/timeentries/recent`,
+        status:       204,
+        expectBody:   { isPinned: true, project: { id: 9 }, note: 'work' },
+        expectResult: { success: true, isPinned: true }
     },
     { tool: 'tmetric_list_tasks', method: 'GET', path: `${acc}/tasks`, response: [{ id: 4, name: 'Login page' }] },
     {
@@ -193,7 +247,10 @@ describe('tool coverage', function() {
 
 describe.each(CASES)('$tool', function(testCase) {
     it('calls the API and returns its data', async function() {
-        const calls = mockApi([{ method: testCase.method, path: testCase.path, status: testCase.status, body: testCase.response }]);
+        const calls = mockApi([
+            ...testCase.before ?? [],
+            { method: testCase.method, path: testCase.path, status: testCase.status, body: testCase.response }
+        ]);
         const client = await connect();
 
         const response = await callTool(client, testCase.tool, argsFor(testCase));
@@ -212,7 +269,10 @@ describe.each(CASES)('$tool', function(testCase) {
     });
 
     it('reports API errors', async function() {
-        mockApi([{ method: testCase.method, path: testCase.path, status: 404, body: { statusCode: 404, message: 'Not found' } }]);
+        mockApi([
+            ...testCase.before ?? [],
+            { method: testCase.method, path: testCase.path, status: 404, body: { statusCode: 404, message: 'Not found' } }
+        ]);
         const client = await connect();
 
         const response = await callTool(client, testCase.tool, argsFor(testCase));

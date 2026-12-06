@@ -139,6 +139,24 @@ TMetric stores times as wall-clock time without an offset, in the timezone set i
 
 Anything else is rejected, for example `2026-01-05 09:00`, `09:00` or a date without a time. "Now" (for example when `tmetric_stop_timer` has no `endTime`) is the current time in your profile timezone. The profile timezone comes from `GET /user`. `TMETRIC_TIMEZONE` overrides it.
 
+### Overlaps and dry run
+
+TMetric overwrites existing entries when a new entry overlaps them. Before writing, `tmetric_create_time_entry`, `tmetric_create_time_entries`, `tmetric_update_time_entry` and `tmetric_start_timer` check the user's entries for overlaps:
+
+- With `dryRun: true`, nothing is written. The response shows the request and the entries that would be overwritten (or, for a timer, stopped).
+- Without `dryRun`, the response lists the entries that were overwritten.
+- Entries in one `tmetric_create_time_entries` batch must not overlap each other.
+
+### Names instead of IDs
+
+Projects, tasks and tags can be given by name, for example `"project": { "name": "Website Redesign" }` or `projectName` on `tmetric_start_timer`.
+
+- Exact matches (ignoring case) win. Otherwise a fuzzy match is used: substring, word prefixes or a small typo.
+- If a name matches several items, nothing is written and the error lists the candidates with their IDs.
+- Task names are looked up within the entry's project when one is set.
+- Lists are cached for the session and refreshed once when a name is not found.
+- The response's `resolved` field shows what each name resolved to.
+
 ### Errors
 
 - `429 Too Many Requests` is retried up to 3 times with exponential backoff, honouring `Retry-After`. If it still fails, the tool says so.
@@ -221,52 +239,6 @@ Kind: read-only
 | `startDate` | string | no | Start date YYYY-MM-DD (inclusive) |
 | `endDate` | string | no | End date YYYY-MM-DD (inclusive) |
 
-#### `tmetric_create_time_entry`
-
-Create a new time entry. WARNING: overlapping entries are overwritten (destructive). Body uses nested objects: project:{id}, task:{id}, tags:[{id}]. Field is 'note' not 'description'. Timestamps: Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. null startTime means now.
-
-Kind: **destructive**
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `accountId` | integer | no | TMetric account ID |
-| `userId` | integer | no | User ID (0 = current user) |
-| `entry` | object | yes | Time entry data |
-| `entry.id` | integer | no | Time entry ID |
-| `entry.startTime` | string \| null | no | Start time. null means now. See the timestamp formats in the tool description. |
-| `entry.endTime` | string \| null | no | End time. null means the timer is running. See the timestamp formats in the tool description. |
-| `entry.task` | object | no | Task to attach |
-| `entry.task.id` | integer | yes | Task ID |
-| `entry.project` | object | no | Project to attach |
-| `entry.project.id` | integer | yes | Project ID |
-| `entry.note` | string | no | Note for the entry |
-| `entry.tags` | object[] | no | Tags to attach, as [{ id }] |
-| `entry.isBillable` | boolean | no | Mark as billable (billable projects only) |
-| `entry.isInvoiced` | boolean | no | Mark as invoiced |
-
-#### `tmetric_update_time_entry`
-
-Update an existing time entry by ID. Also the canonical way to stop a running timer: set endTime to the stop time. Timestamps: Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone.
-
-Kind: **destructive**
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `accountId` | integer | no | TMetric account ID |
-| `timeEntryId` | integer | yes | ID of the time entry to update |
-| `entry` | object | yes | Updated time entry data |
-| `entry.id` | integer | no | Time entry ID |
-| `entry.startTime` | string \| null | no | Start time. null means now. See the timestamp formats in the tool description. |
-| `entry.endTime` | string \| null | no | End time. null means the timer is running. See the timestamp formats in the tool description. |
-| `entry.task` | object | no | Task to attach |
-| `entry.task.id` | integer | yes | Task ID |
-| `entry.project` | object | no | Project to attach |
-| `entry.project.id` | integer | yes | Project ID |
-| `entry.note` | string | no | Note for the entry |
-| `entry.tags` | object[] | no | Tags to attach, as [{ id }] |
-| `entry.isBillable` | boolean | no | Mark as billable (billable projects only) |
-| `entry.isInvoiced` | boolean | no | Mark as invoiced |
-
 #### `tmetric_delete_time_entry`
 
 Delete a time entry by ID.
@@ -339,9 +311,119 @@ Kind: read-only
 |---|---|---|---|
 | `accountId` | integer | no | TMetric account ID |
 
+#### `tmetric_bulk_update_time_entries`
+
+Apply the same change to several existing time entries: project, work type, tags, billable flag or note. Times are kept, so nothing is overwritten. Omitted fields stay unchanged. Adjacent entries that become identical are merged into one.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `userId` | integer | no | User ID (0 = current user) |
+| `timeEntryIds` | integer[] | yes | IDs of the time entries to change |
+| `projectId` | integer | no | Project ID to set |
+| `workTypeId` | integer | no | Work type (tag) ID to set |
+| `addTagIds` | integer[] | no | Tag IDs to add |
+| `removeTagIds` | integer[] | no | Tag IDs to remove |
+| `isBillable` | boolean | no | Billable flag to set (billable projects only) |
+| `note` | string | no | Note to set. An empty string clears the notes. |
+
+#### `tmetric_get_time_tracking_statuses`
+
+Get what workspace members are tracking right now: active timer, workday start and finish, seconds worked today, timezone and time off.
+
+Kind: read-only
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `teamId` | integer | no | Only members of this team |
+
+#### `tmetric_pin_recent_time_entry`
+
+Pin or unpin an item in the recent time entries list. The item is identified by its project, task, note and tags, as returned by tmetric_get_recent_time_entries.
+
+Kind: write
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `userId` | integer | no | User ID (0 = current user) |
+| `isPinned` | boolean | yes | true to pin, false to unpin |
+| `projectId` | integer | no | Project ID of the recent item |
+| `taskId` | integer | no | Task ID of the recent item |
+| `note` | string | no | Note of the recent item |
+| `tagIds` | integer[] | no | Tag IDs of the recent item |
+| `isBillable` | boolean | no | Billable flag of the recent item |
+
+#### `tmetric_create_time_entry`
+
+Create a time entry. TMetric overwrites existing entries that overlap the new one. This tool lists them first: with dryRun=true nothing is written and the response shows what would be overwritten; otherwise the response lists what was overwritten. Project, task and tags accept { id } or { name }. Field is 'note' not 'description'.
+
+Kind: **destructive**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `userId` | integer | no | User ID (0 = current user) |
+| `entry` | object | yes | Time entry data |
+| `entry.startTime` | string \| null | no | Start time. null means now. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
+| `entry.endTime` | string \| null | no | End time. null means the timer is running. Same formats as startTime. |
+| `entry.project` | object | no | Project, as { id } or { name } |
+| `entry.project.id` | integer | no | ID |
+| `entry.project.name` | string | no | Name, used when no id is given. Exact match first, then fuzzy. Ambiguous names are rejected. |
+| `entry.task` | object | no | Task, as { id } or { name }. Names are looked up within the project when one is set. |
+| `entry.task.id` | integer | no | ID |
+| `entry.task.name` | string | no | Name, used when no id is given. Exact match first, then fuzzy. Ambiguous names are rejected. |
+| `entry.tags` | object[] | no | Tags, as [{ id }] or [{ name }] |
+| `entry.note` | string | no | Note for the entry |
+| `entry.isBillable` | boolean | no | Mark as billable (billable projects only) |
+| `entry.isInvoiced` | boolean | no | Mark as invoiced |
+| `dryRun` | boolean | no | Check only: list overlapping entries and the request body, write nothing. |
+
+#### `tmetric_create_time_entries`
+
+Create several time entries in one call. TMetric overwrites existing entries that overlap the new one. This tool lists them first: with dryRun=true nothing is written and the response shows what would be overwritten; otherwise the response lists what was overwritten. Entries in the batch must not overlap each other. Names are resolved for every entry before anything is written. Entries are created in order. If one fails, the response lists what was created and the error.
+
+Kind: **destructive**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `userId` | integer | no | User ID (0 = current user) |
+| `entries` | object[] | yes | Time entries to create |
+| `dryRun` | boolean | no | Check only: list overlapping entries and the request body, write nothing. |
+
+#### `tmetric_update_time_entry`
+
+Update an existing time entry by ID. Send every field you want to keep: omitted fields may be cleared. Changing the times overwrites other entries in the new range; use dryRun to list them first. Project, task and tags accept { id } or { name }.
+
+Kind: **destructive**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountId` | integer | no | TMetric account ID |
+| `userId` | integer | no | User ID (0 = current user) |
+| `timeEntryId` | integer | yes | ID of the time entry to update |
+| `entry` | object | yes | Updated time entry data |
+| `entry.startTime` | string \| null | no | Start time. null means now. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
+| `entry.endTime` | string \| null | no | End time. null means the timer is running. Same formats as startTime. |
+| `entry.project` | object | no | Project, as { id } or { name } |
+| `entry.project.id` | integer | no | ID |
+| `entry.project.name` | string | no | Name, used when no id is given. Exact match first, then fuzzy. Ambiguous names are rejected. |
+| `entry.task` | object | no | Task, as { id } or { name }. Names are looked up within the project when one is set. |
+| `entry.task.id` | integer | no | ID |
+| `entry.task.name` | string | no | Name, used when no id is given. Exact match first, then fuzzy. Ambiguous names are rejected. |
+| `entry.tags` | object[] | no | Tags, as [{ id }] or [{ name }] |
+| `entry.note` | string | no | Note for the entry |
+| `entry.isBillable` | boolean | no | Mark as billable (billable projects only) |
+| `entry.isInvoiced` | boolean | no | Mark as invoiced |
+| `dryRun` | boolean | no | Check only: list overlapping entries and the request body, write nothing. |
+
 #### `tmetric_start_timer`
 
-Start a new timer (running time entry). Uses startTime=null to start now with endTime=null (open). Optionally attach a project, task, note, or tags. WARNING: overwrites overlapping entries.
+Start a timer (a time entry with endTime=null). Starts now unless startTime is given. A timer that is already running is stopped; a startTime in the past overwrites entries after it. The response lists affected entries; dryRun=true lists them without starting. Project, task and tags can be given by ID or by name.
 
 Kind: **destructive**
 
@@ -349,15 +431,19 @@ Kind: **destructive**
 |---|---|---|---|
 | `accountId` | integer | no | TMetric account ID |
 | `projectId` | integer | no | Project ID to attach |
+| `projectName` | string | no | Project name to attach, used when projectId is not given |
 | `taskId` | integer | no | Task ID to attach |
+| `taskName` | string | no | Task name to attach, used when taskId is not given |
 | `note` | string | no | Note/description for the timer |
 | `tags` | integer[] | no | Tag IDs to attach |
+| `tagNames` | string[] | no | Tag names to attach |
 | `isBillable` | boolean | no | Mark as billable |
 | `startTime` | string | no | Optional start time. Omit to start now. Use YYYY-MM-DDTHH:mm:ss for wall-clock time in your TMetric profile timezone, or an ISO 8601 timestamp with an offset (for example 2026-01-05T09:00:00+01:00 or 2026-01-05T08:00:00Z), which is converted to your profile timezone. |
+| `dryRun` | boolean | no | Check only: list overlapping entries and the request body, write nothing. |
 
 #### `tmetric_stop_timer`
 
-Stop the currently running timer by setting its endTime. Resolves the running entry from tmetric_get_latest_time_entry if no timeEntryId is given.
+Stop the running timer by setting its endTime. Keeps the entry's project, task, tags and note. If timeEntryId is given it must be the running timer.
 
 Kind: write
 
@@ -498,5 +584,6 @@ Kind: read-only
 ## Known limits
 
 - The TMetric API throttles requests. The server retries `429` 3 times, then reports the error.
-- Creating a time entry or starting a timer overwrites any entries that overlap it. This is TMetric behaviour.
+- TMetric overwrites entries that overlap a new or moved one. The write tools list the affected entries and support `dryRun`, but they don't prevent the overwrite.
+- `POST /timeentries/bulk` only updates existing entries. `tmetric_create_time_entries` creates entries one request at a time.
 - `tmetric_get_profitability_report` query parameters are not fully documented by TMetric.

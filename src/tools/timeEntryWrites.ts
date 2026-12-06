@@ -6,7 +6,9 @@ import {
 } from '../timeEntrySafety.js';
 import { normalizeTimestamp, nowInProfileTimeZone, TIMESTAMP_HELP } from '../time.js';
 import type { TMetricTimeEntry } from '../types.js';
-import { destructive, result, safe, write } from './utils.js';
+import {
+    destructive, result, safe, write, userQuery
+} from './utils.js';
 
 const OVERLAP_NOTE =
     'TMetric overwrites existing entries that overlap the new one. This tool lists them first: ' +
@@ -14,10 +16,6 @@ const OVERLAP_NOTE =
     'otherwise the response lists what was overwritten.';
 
 const dryRunSchema = z.boolean().optional().describe('Check only: list overlapping entries and the request body, write nothing.');
-
-function userQuery(userId: number | undefined): string {
-    return userId !== undefined ? `?userId=${userId}` : '';
-}
 
 function postEntry(accountId: number, userId: number | undefined, prepared: PreparedEntry): Promise<unknown> {
     return tmetricRequest<unknown>('POST', `/accounts/${accountId}/timeentries${userQuery(userId)}`, prepared.body);
@@ -130,6 +128,7 @@ export function registerTimeEntryWriteTools(server: McpServer): void {
         { title: 'Update Time Entry',
             description:
         'Update an existing time entry by ID. Send every field you want to keep: omitted fields may be cleared. ' +
+        'To change the time, pass both startTime and endTime. ' +
         'Changing the times overwrites other entries in the new range; use dryRun to list them first. ' +
         'Project, task and tags accept { id } or { name }.',
             inputSchema: {
@@ -145,6 +144,12 @@ export function registerTimeEntryWriteTools(server: McpServer): void {
         }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
+                if ('startTime' in entry !== 'endTime' in entry) {
+                    throw new Error(
+                        'Pass both startTime and endTime when changing the time of an entry, so overlapping entries can be checked. ' +
+                        'Nothing was changed.'
+                    );
+                }
                 const prepared = await prepareEntry(accountId, entry);
                 let overlapping: unknown[] = [];
                 if (prepared.body.startTime) {

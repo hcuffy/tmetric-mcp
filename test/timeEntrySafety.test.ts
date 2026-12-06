@@ -127,6 +127,19 @@ describe('overlap safety on timers and updates', function() {
         expect(response.json<{ overwritten: Array<{ id: number }> }>().overwritten.map(entry => entry.id)).toEqual([2]);
     });
 
+    it('update refuses to change only one of startTime and endTime', async function() {
+        const calls = mockApi([]);
+        const client = await connect();
+
+        const entry = { endTime: '2026-01-05T12:00:00' };
+
+        const response = await callTool(client, 'tmetric_update_time_entry', { accountId: ACCOUNT_ID, timeEntryId: 1, entry });
+
+        expect(response.isError).toBe(true);
+        expect(response.text).toContain('Pass both startTime and endTime');
+        expect(calls).toHaveLength(0);
+    });
+
     it('stop_timer refuses an entry that is not the running timer', async function() {
         const latest = { id: 7, startTime: '2026-01-05T08:00:00', endTime: null };
         const calls = mockApi([{ method: 'GET', path: `${acc}/timeentries/latest`, body: latest }]);
@@ -281,6 +294,25 @@ describe('name lookup', function() {
         const { calls } = await createWith({ project: { id: 10 }, task: { name: 'review' } });
 
         expect(posts(calls)[0].body).toMatchObject({ project: { id: 10 }, task: { id: 41 } });
+        expect(calls.find(call => call.path === `${acc}/tasks`)?.query.get('ProjectList')).toBe('10');
+    });
+
+    it('does not fuzzy-match names shorter than 3 characters', async function() {
+        const { calls, response } = await createWith({ project: { name: 'au' } });
+
+        expect(response.isError).toBe(true);
+        expect(response.text).toContain('No project named "au"');
+        expect(posts(calls)).toHaveLength(0);
+    });
+
+    it('shares one list request between concurrent lookups', async function() {
+        const calls = mockApi([projects, entriesRoute([]), created]);
+        const client = await connect();
+        const args = create({ ...times, project: { name: 'Site' } }, { dryRun: true });
+
+        await Promise.all([callTool(client, 'tmetric_create_time_entry', args), callTool(client, 'tmetric_create_time_entry', args)]);
+
+        expect(calls.filter(call => call.path === `${acc}/timeentries/projects`)).toHaveLength(1);
     });
 
     it('treats a task name in several projects as ambiguous when no project is set', async function() {

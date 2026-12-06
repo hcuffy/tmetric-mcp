@@ -23,33 +23,49 @@ export interface Resolved {
     match: 'exact' | 'fuzzy';
 }
 
-const PATHS: Record<LookupKind, (accountId: number) => string> = { project: accountId => `/accounts/${accountId}/timeentries/projects`,
-    task:    accountId => `/accounts/${accountId}/tasks`,
-    tag:     accountId => `/accounts/${accountId}/timeentries/tags` };
+function listPath(kind: LookupKind, accountId: number, projectId?: number): string {
+    switch (kind) {
+    case 'project':
+        return `/accounts/${accountId}/timeentries/projects`;
+    case 'tag':
+        return `/accounts/${accountId}/timeentries/tags`;
+    case 'task':
+        // Fetch only the project's tasks when the project is known: the full task list can be large.
+        return projectId !== undefined ? `/accounts/${accountId}/tasks?ProjectList=${projectId}` : `/accounts/${accountId}/tasks`;
+    }
+}
 
-const cache = new Map<string, NamedItem[]>();
+/** Shared in-flight or settled list requests, keyed by request path. */
+const cache = new Map<string, Promise<NamedItem[]>>();
 
 /** Clear cached project, task and tag lists (useful for testing). */
 export function clearLookupCache(): void {
     cache.clear();
 }
 
-async function load(kind: LookupKind, accountId: number, refresh: boolean): Promise<NamedItem[]> {
-    const key = `${kind}:${accountId}`;
-    const cached = cache.get(key);
+function load(path: string, refresh: boolean): Promise<NamedItem[]> {
+    const cached = cache.get(path);
     if (cached && !refresh) {
         return cached;
     }
-    const items = await tmetricRequest<NamedItem[] | undefined>('GET', PATHS[kind](accountId)) ?? [];
-    const usable = items.filter(item => typeof item.id === 'number' && typeof item.name === 'string');
-    cache.set(key, usable);
+    const request = tmetricRequest<NamedItem[] | undefined>('GET', path).then(function(items) {
+        return (items ?? []).filter(item => typeof item.id === 'number' && typeof item.name === 'string');
+    });
+    cache.set(path, request);
+    request.catch(function() {
+        if (cache.get(path) === request) {
+            cache.delete(path);
+        }
+    });
 
-    return usable;
+    return request;
 }
 
 function normalize(text: string): string {
-    return text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    return text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
+
+const MIN_FUZZY_LENGTH = 3;
 
 function levenshtein(a: string, b: string): number {
     let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
@@ -67,7 +83,8 @@ function levenshtein(a: string, b: string): number {
 function isFuzzyMatch(name: string, query: string): boolean {
     const normalizedName = normalize(name);
     const normalizedQuery = normalize(query);
-    if (!normalizedQuery) {
+    // Fuzzy matching on one or two characters would match almost anything.
+    if (normalizedQuery.length < MIN_FUZZY_LENGTH) {
         return false;
     }
     if (normalizedName.includes(normalizedQuery)) {
@@ -108,7 +125,7 @@ export async function resolveName(kind: LookupKind, accountId: number, query: st
     let found = { match: 'exact' as 'exact' | 'fuzzy', items: [] as NamedItem[] };
     let all: NamedItem[] = [];
     for (const refresh of [false, true]) {
-        all = await load(kind, accountId, refresh);
+        all = await load(listPath(kind, accountId, scope.projectId), refresh);
         const inScope = kind === 'task' && scope.projectId !== undefined ?
             all.filter(item => item.project?.id === scope.projectId) :
             all;

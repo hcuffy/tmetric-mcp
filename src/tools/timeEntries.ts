@@ -5,12 +5,8 @@ import type { TMetricTimeEntry } from '../types.js';
 import { dateSchema, normalizeTimestamp, TIMESTAMP_HELP } from '../time.js';
 import { registerTimeEntryWriteTools } from './timeEntryWrites.js';
 import {
-    destructive, READ, result, safe, write
+    destructive, READ, result, safe, write, userQuery
 } from './utils.js';
-
-function userQuery(userId: number | undefined): string {
-    return userId !== undefined ? `?userId=${userId}` : '';
-}
 
 export function registerTimeEntryTools(server: McpServer): void {
     server.registerTool(

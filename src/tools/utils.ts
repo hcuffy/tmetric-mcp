@@ -17,6 +17,11 @@ export async function safe<T>(fn: () => Promise<T>): Promise<T | ReturnType<type
     }
 }
 
+/** `?userId=N` when a user is given, else an empty string. */
+export function userQuery(userId: number | undefined): string {
+    return userId !== undefined ? `?userId=${userId}` : '';
+}
+
 /** Annotations for GET tools. */
 export const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: true } as const;
 

@@ -397,7 +397,7 @@ Kind: **destructive**
 
 #### `tmetric_update_time_entry`
 
-Update an existing time entry by ID. Send every field you want to keep: omitted fields may be cleared. Changing the times overwrites other entries in the new range; use dryRun to list them first. Project, task and tags accept { id } or { name }.
+Update an existing time entry by ID. Send every field you want to keep: omitted fields may be cleared. To change the time, pass both startTime and endTime. Changing the times overwrites other entries in the new range; use dryRun to list them first. Project, task and tags accept { id } or { name }.
 
 Kind: **destructive**
 

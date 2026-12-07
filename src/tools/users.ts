@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
 import type { TMetricUser, TMetricTeam } from '../types.js';
-import { result, safe } from './utils.js';
+import { READ, result, safe } from './utils.js';
 
 export function registerUserTools(server: McpServer): void {
     server.registerTool(
@@ -12,7 +12,7 @@ export function registerUserTools(server: McpServer): void {
         'Get the authenticated user\'s profile, including account memberships and activeAccountId. ' +
         'Use this to discover your accountId.',
             inputSchema: {},
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function() {
             return safe(async function() {
                 const data = await tmetricRequest<TMetricUser>('GET', '/user');
@@ -29,7 +29,7 @@ export function registerUserTools(server: McpServer): void {
         'List teams managed by the current user in the given account. ' +
         'Use to list teams managed by the current user (members list is not available via GET).',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID') },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function({ accountId: explicitAccountId }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);

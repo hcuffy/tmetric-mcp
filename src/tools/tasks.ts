@@ -1,8 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { tmetricRequest, resolveAccountId } from '../client.js';
+import { clearLookupCache } from '../lookup.js';
 import type { TMetricTask } from '../types.js';
-import { result, safe } from './utils.js';
+import {
+    destructive, READ, result, safe, write
+} from './utils.js';
 
 export function registerTaskTools(server: McpServer): void {
     server.registerTool(
@@ -10,7 +13,7 @@ export function registerTaskTools(server: McpServer): void {
         { title:       'List Tasks',
             description: 'List all tasks in the account workspace.',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID') },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function({ accountId: explicitAccountId }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
@@ -30,7 +33,7 @@ export function registerTaskTools(server: McpServer): void {
             description: 'Get a single task by ID.',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID'),
                 taskId:    z.number().int().describe('Task ID') },
-            annotations: { readOnlyHint: true, idempotentHint: true } },
+            annotations: READ },
         function({ accountId: explicitAccountId, taskId }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
@@ -52,7 +55,7 @@ export function registerTaskTools(server: McpServer): void {
                 name:        z.string().describe('Task name'),
                 projectId:   z.number().int().optional().describe('Project ID to associate the task with'),
                 description: z.string().optional().describe('Task description') },
-            annotations: { idempotentHint: false } },
+            annotations: write(false) },
         function({ accountId: explicitAccountId, name, projectId, description }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
@@ -68,6 +71,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -86,7 +90,7 @@ export function registerTaskTools(server: McpServer): void {
                 description: z.string().optional().describe('Task description'),
                 isCompleted: z.boolean().optional().describe('Mark task as completed')
             },
-            annotations: { idempotentHint: false } },
+            annotations: destructive(true) },
         function({
             accountId: explicitAccountId, taskId, name, projectId, description, isCompleted
         }) {
@@ -107,6 +111,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks/${taskId}`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -125,7 +130,7 @@ export function registerTaskTools(server: McpServer): void {
                 description: z.string().optional().describe('New description'),
                 isCompleted: z.boolean().optional().describe('Mark task as completed')
             },
-            annotations: { idempotentHint: false } },
+            annotations: write(true) },
         function({
             accountId: explicitAccountId, taskId, name, projectId, description, isCompleted
         }) {
@@ -149,6 +154,7 @@ export function registerTaskTools(server: McpServer): void {
                     `/accounts/${accountId}/tasks/${taskId}`,
                     body
                 );
+                clearLookupCache();
 
                 return result(data);
             });
@@ -161,11 +167,12 @@ export function registerTaskTools(server: McpServer): void {
             description: 'Delete a task by ID.',
             inputSchema: { accountId: z.number().int().optional().describe('TMetric account ID'),
                 taskId:    z.number().int().describe('Task ID to delete') },
-            annotations: { destructiveHint: true, idempotentHint: false } },
+            annotations: destructive(true) },
         function({ accountId: explicitAccountId, taskId }) {
             return safe(async function() {
                 const accountId = await resolveAccountId(explicitAccountId);
                 await tmetricRequest<void>('DELETE', `/accounts/${accountId}/tasks/${taskId}`);
+                clearLookupCache();
 
                 return result({ success: true, taskId });
             });

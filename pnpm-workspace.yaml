@@ -1,7 +1,13 @@
 packages:
   - "."
 
-minimumReleaseAge: 20160
+allowBuilds:
+  esbuild: true
 
-onlyBuiltDependencies:
-  - esbuild
+minimumReleaseAge: 20160
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.2
+  - minimatch@11.0.12
+overrides:
+  cross-spawn@<7.1.2: 7.1.2
+  minimatch@>=7.0.0 <11.0.12: 11.0.12
